@@ -7,7 +7,7 @@ import { readConfig, updateConfig, CONFIG_DIR } from './config';
 import { startBackgroundBuild } from './base-images';
 import fs from 'fs';
 
-const CONTAINER = 'huddle';
+export const CONTAINER = 'huddle';
 const VOLUME = 'huddle-data';
 /**
  * The shared, internal network that `huddle init` creates (`--internal`, so it
