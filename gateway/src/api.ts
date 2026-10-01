@@ -81,7 +81,6 @@ import {
   removeExtension,
   listExtensions,
   extDispatch,
-  EXT_DIR,
   extensionAssetType,
   extensionDir,
 } from './extensions/registry';
