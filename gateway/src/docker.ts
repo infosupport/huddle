@@ -8,6 +8,7 @@ import { buildEnvMappings } from './env-mappings';
 import type { ExecResult } from './sudo-grant';
 import { getCaCertPem } from './tls-ca';
 import { ensureWorktree } from './worktree';
+import { normalizeHostPath, huddleHomeMountError } from './host-path';
 import { sanitizeResolvConf } from './dns-egress';
 import { ensureBaseImage } from './base-image-build';
 import { JAVA_TOOL_OPTIONS, buildJavaTruststoreScript } from './java-truststore';
@@ -1232,6 +1233,9 @@ function buildFolderMounts(containerName: string, mountStyle: WindowsMountStyle)
     const target = m.containerPath;
     const readOnly = m.readOnly;
     if (m.hostPath && m.hostPath.trim()) {
+      // The API refuses these too, but config.json is hand-editable.
+      const problem = huddleHomeMountError(normalizeHostPath(m.hostPath), readOnly);
+      if (problem) throw new Error(`Folder mapping "${m.name}": host path ${problem}`);
       result.push({ Type: 'bind', Source: toLinuxPath(m.hostPath.trim(), mountStyle), Target: target, ReadOnly: readOnly });
     } else if (m.volumeName && m.volumeName.trim()) {
       const volName = m.volumeName.trim().replace('{containerName}', containerName);
@@ -1373,6 +1377,8 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   // the individual mount (issue #93). Needed for the folder mappings below too,
   // which exist even for an empty container — hence outside the `!empty` block.
   const mountStyle = await detectWindowsMountStyle();
+  // Before any worktree is made: a refused folder mapping must not leave one behind.
+  const folderMounts = params.isolated ? [] : buildFolderMounts(containerName, mountStyle);
   const workspaceMounts: FolderMount[] = [];
   let sourcesPathLabel = '';
   if (!empty) {
@@ -1389,7 +1395,6 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
     }
   }
 
-  const folderMounts = params.isolated ? [] : buildFolderMounts(containerName, mountStyle);
 
   // The RemoteDev distro volume is JB-only; VS Code does not need it.
   const mounts = [
