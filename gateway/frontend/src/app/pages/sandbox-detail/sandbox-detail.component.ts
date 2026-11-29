@@ -31,8 +31,8 @@ export class SandboxDetailComponent {
   readonly scope = `${this.provider}:${this.name}`;
 
   providerLabel = signal(this.provider);
-  /** Its traffic goes through the Huddle firewall (false for Firebrick: its own network rules). */
-  firewall = signal(true);
+  /** Its traffic goes through the Huddle firewall (false for Firebrick: its own network rules); null until known. */
+  firewall = signal<boolean | null>(null);
   sandbox = signal<SandboxInfo | null>(null);
   loading = signal(true);
   error = signal<string | null>(null);
