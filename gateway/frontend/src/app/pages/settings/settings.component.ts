@@ -11,7 +11,7 @@ import { EnvironmentProvidersComponent } from './environment-providers.component
   changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-settings',
   standalone: true,
-  imports: [FormsModule, FolderSelectComponent, EnvironmentProvidersComponent],
+  imports: [FormsModule, IconComponent, FolderSelectComponent, EnvironmentProvidersComponent],
   template: `
     <div class="page-header">
       <h1>Settings</h1>
@@ -340,12 +340,21 @@ export class SettingsComponent implements OnInit, AfterViewInit {
   newMapping = { name: '', host_path: '', volume_name: '', container_path: '' };
   newMappingReadOnly = false;
 
+  // Environment variable mappings (#108). The list never carries a secret value —
+  // the gateway does not serialise one — so editing a secret means replacing it.
+  envMappings = signal<EnvMapping[]>([]);
+  addingEnvMapping = signal(false);
+  newEnvMapping = { name: '', var_name: '', value: '', secret_hosts: '' };
+  newEnvSecret = false;
+  newEnvGlobal = false;
+
   ngOnInit(): void {
     this.api.getSettings().subscribe({
       next: (s) => { this.resources = { ...s }; this.configMounted.set(s.hostConfigMounted ?? null); },
       error: (e) => this.error.set(e.message),
     });
     this.loadMappings();
+    this.loadEnvMappings();
   }
 
   // Links like /settings#dev-environments (from the Dev Environments page) land on that card.

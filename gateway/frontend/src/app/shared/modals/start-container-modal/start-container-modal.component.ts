@@ -30,6 +30,15 @@ interface RememberedLayout {
     .mount-row .mount-arrow { flex: 0 0 auto; color: var(--text-muted); }
     .mount-row input { flex: 1; min-width: 0; }
     .mount-row .btn { flex: 0 0 auto; }
+    .env-row { display: flex; align-items: center; gap: .5rem; font-size: 13px; margin: .15rem 0; }
+    .env-row .env-name { flex: 0 1 auto; }
+    .env-row .env-var { color: var(--text-muted); font-size: 12px; }
+    .env-row .env-secret {
+      flex: 0 0 auto; font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+      color: var(--accent); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+      padding: 0 .3rem;
+    }
+
     .mount-hint { font-size: 12px; color: var(--text-muted); margin: -.25rem 0 .5rem; }
     .mount-add { display: flex; gap: .5rem; }
   `]
@@ -45,7 +54,7 @@ export class StartContainerModalComponent {
   // Sentinel option value for a free-text image reference.
   readonly CUSTOM_IMAGE = '__custom__';
   customImage = '';
-  ide: 'rider' | 'intellij' | 'vscode' = 'intellij';
+  ide: 'rider' | 'intellij' | 'webstorm' | 'vscode' = 'intellij';
   mode: 'single' | 'multi' = 'single';
   workspace = '';
   mounts: { hostPath: string; containerPath: string }[] = [];
@@ -56,6 +65,14 @@ export class StartContainerModalComponent {
   error = '';
   status = '';
   loading = false;
+  // Non-global env mappings offered as a choice (#108); the global ones are
+  // injected by the gateway regardless.
+  envMappings: EnvMapping[] = [];
+  selectedEnvMappingIds = new Set<number>();
+  rememberEnvMappings = false;
+  private envSelectionTouched = false;
+  private envLoadedKey = '';
+  private envRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   get open() { return this.modalService.startOpen(); }
 
@@ -79,7 +96,13 @@ export class StartContainerModalComponent {
     this.error = '';
     this.status = '';
     this.loading = false;
+    this.envMappings = [];
+    this.selectedEnvMappingIds = new Set<number>();
+    this.rememberEnvMappings = false;
+    this.envSelectionTouched = false;
+    this.envLoadedKey = '';
     this.restoreRemembered();
+    this.loadEnvMappings();
     this.loadImagesForIde();
   }
 
@@ -284,4 +307,65 @@ export class StartContainerModalComponent {
   }
 
   close(): void { this.modalService.closeStart(); }
+
+  // ── Environment variable mappings (#108) ────────────────────────────────────
+
+  /** Only the non-global ones are a choice; globals are always injected. */
+  optionalEnvMappings(): EnvMapping[] {
+    return this.envMappings.filter(m => !m.is_global && m.enabled);
+  }
+
+  isEnvSelected(id: number): boolean {
+    return this.selectedEnvMappingIds.has(id);
+  }
+
+  toggleEnvMapping(id: number): void {
+    if (this.selectedEnvMappingIds.has(id)) this.selectedEnvMappingIds.delete(id);
+    else this.selectedEnvMappingIds.add(id);
+    // From here on the ticks are the user's, so a folder change must not
+    // silently overwrite them with what was remembered.
+    this.envSelectionTouched = true;
+  }
+
+  /**
+   * The folder the "remember" choice is keyed on — the same one the gateway
+   * derives: the workspace directory, or the first mount for a multi-folder
+   * container.
+   */
+  envRememberKey(): string {
+    if (this.empty) return '';
+    if (this.mode === 'multi') return (this.mounts[0]?.hostPath ?? '').trim();
+    return this.workspace.trim();
+  }
+
+  // The folder is typed or picked character by character, so reload on a short
+  // pause instead of per keystroke, and only when the folder actually changed.
+  private scheduleEnvRefresh(): void {
+    if (this.envRefreshTimer !== null) clearTimeout(this.envRefreshTimer);
+    this.envRefreshTimer = setTimeout(() => {
+      this.envRefreshTimer = null;
+      if (this.envRememberKey() !== this.envLoadedKey) this.loadEnvMappings();
+    }, 300);
+  }
+
+  private loadEnvMappings(): void {
+    const key = this.envRememberKey();
+    this.envLoadedKey = key;
+    this.api.getEnvMappings(key || undefined).subscribe({
+      next: (mappings) => {
+        this.envMappings = mappings;
+        // Pre-tick what was remembered for this folder — unless the user has
+        // already made their own choice in this dialog.
+        if (this.envSelectionTouched) return;
+        this.selectedEnvMappingIds = new Set(
+          mappings.filter(m => m.remembered && !m.is_global && m.enabled).map(m => m.id),
+        );
+        this.rememberEnvMappings = this.selectedEnvMappingIds.size > 0;
+      },
+      // No mappings configured is the normal case, and a failure here must never
+      // block starting a container.
+      error: () => { this.envMappings = []; },
+    });
+  }
+
 }
