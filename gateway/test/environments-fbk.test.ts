@@ -81,7 +81,8 @@ describe('fbkWorkspace', () => {
 describe('FbkProvider', () => {
   it('status: available with the version, or the reason it is not', async () => {
     const ok = new FbkProvider(fakePipe([{ code: 0, stdout: 'fbk 0.9.0\n' }]) as any, memStore());
-    expect(await ok.status()).toMatchObject({ id: 'fbk', label: 'Firebrick', available: true, version: 'fbk 0.9.0', agents: ['shell'] });
+    expect(await ok.status()).toMatchObject({ id: 'fbk', label: 'Firebrick', available: true, version: 'fbk 0.9.0', agents: ['shell'],
+      features: { names: false, maxWorkspaces: 1, firewall: false, recreate: false } });
 
     const missing = new FbkProvider(fakePipe([new HostPipeError('tool_missing', 'nope')]) as any, memStore());
     expect(await missing.status()).toMatchObject({ available: false, error: 'fbk is not installed on the host' });

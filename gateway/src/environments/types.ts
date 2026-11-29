@@ -3,6 +3,18 @@
 // is one file in this folder plus its binary in the host agent's TOOLS. Nothing
 // in the API, the pipe or the portal is provider-specific.
 
+/** What a provider supports; the portal shows only what applies. */
+export interface ProviderFeatures {
+  /** A create may carry a name. False: the provider names the sandbox itself. */
+  names: boolean;
+  /** Most project folders per sandbox; absent = no limit. */
+  maxWorkspaces?: number;
+  /** Sandbox traffic goes through the Huddle firewall (rules and requests per sandbox). */
+  firewall: boolean;
+  /** "Recreate all" does something. */
+  recreate: boolean;
+}
+
 export interface ProviderStatus {
   id: string;
   label: string;
@@ -14,6 +26,7 @@ export interface ProviderStatus {
   // Why it cannot be switched on here (for example: the CLI did not publish the egress port).
   unavailableReason?: string;
   agents: string[];
+  features: ProviderFeatures;
   recreate?: RecreateState;
 }
 

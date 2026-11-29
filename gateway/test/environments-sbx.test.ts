@@ -211,6 +211,7 @@ describe('SbxProvider', () => {
     expect(s).toEqual({
       id: 'sbx', label: 'Docker Sandbox', enabled: true, available: true, version: 'sbx v0.4.1',
       agents: ['claude', 'codex', 'copilot', 'gemini', 'shell'],
+      features: { names: true, firewall: true, recreate: true },
     });
     expect(pipe.calls[0].op).toBe('tool.run');
     expect(pipe.calls[0].args).toMatchObject({ tool: 'sbx', args: ['version'] });

@@ -1,6 +1,6 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import {
-  ApiService, HOST_PIPE_OFFLINE_HINT, ProviderStatus, SandboxStep, isHostPipeOffline, isProviderDisabled,
+  ApiService, HOST_PIPE_OFFLINE_HINT, ProviderStatus, providerFeatures, SandboxStep, isHostPipeOffline, isProviderDisabled,
 } from '../../core/services/api.service';
 import { ModalService } from '../../core/services/modal.service';
 
@@ -26,7 +26,9 @@ import { ModalService } from '../../core/services/modal.service';
             <span class="state" [class.state--on]="p.enabled">{{ p.enabled ? 'On' : 'Off' }}</span>
             @if (p.version) { <span class="muted"> {{ p.version }}</span> }
             <div class="provider__sub">
-              @if (p.enabled) {
+              @if (p.enabled && !feat(p).firewall) {
+                Network rules come from {{ p.label }}'s own config, not the Huddle firewall.
+              } @else if (p.enabled) {
                 Sandbox traffic goes through the Huddle firewall.
               } @else {
                 Switched off in Huddle — its sandboxes are not listed or created here.
@@ -43,7 +45,7 @@ import { ModalService } from '../../core/services/modal.service';
             @if (providerBusyLabel(p.id); as label) {
               <span class="loading-row"><span class="spinner"></span> {{ label }}</span>
             }
-            @if (p.enabled) {
+            @if (p.enabled && feat(p).recreate) {
               <button class="btn btn-ghost btn-sm" (click)="recreateAll(p)"
                       [disabled]="!!providerBusyLabel(p.id) || isRecreating(p)">Recreate all</button>
             }
@@ -152,13 +154,18 @@ export class EnvironmentProvidersComponent {
   }
 
   isRecreating(p: ProviderStatus): boolean { return !!p.recreate?.running; }
+  feat(p: ProviderStatus) { return providerFeatures(p); }
   failedRecreates(p: ProviderStatus) { return (p.recreate?.results ?? []).filter(r => !r.ok); }
   providerBusyLabel(id: string): string | undefined { return this.providerBusy()[id]; }
 
   toggleProvider(p: ProviderStatus): void {
     const on = !p.enabled;
     if (on && p.unavailableReason) return;
-    const question = on
+    const question = !this.feat(p).firewall
+      ? `Switch ${p.label} ${on ? 'on' : 'off'} in Huddle?\n\n` +
+        (on ? `Huddle lists and creates ${p.label} sandboxes. Their network rules stay ${p.label}'s own; nothing is recreated.`
+            : `Huddle no longer lists or creates ${p.label} sandboxes. Running sandboxes are left alone.`)
+      : on
       ? `Switch ${p.label} on in Huddle?\n\n` +
         `All sandbox network traffic will go through the Huddle firewall. To do that, EVERY sandbox on this machine ` +
         `is recreated — also the ones Huddle did not create. Anything inside a sandbox outside its workspace folders ` +

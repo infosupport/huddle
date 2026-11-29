@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ModalService } from '../../../core/services/modal.service';
 import {
-  ApiService, HOST_PIPE_OFFLINE_HINT, ProviderStatus, SandboxStep, isHostPipeOffline, isProviderDisabled,
+  ApiService, HOST_PIPE_OFFLINE_HINT, ProviderFeatures, ProviderStatus, providerFeatures, SandboxStep, isHostPipeOffline, isProviderDisabled,
 } from '../../../core/services/api.service';
 import { FolderSelectComponent } from '../../components/folder-select/folder-select.component';
 import { IconComponent } from '../../components/icon/icon.component';
@@ -160,6 +160,15 @@ export class CreateSandboxModalComponent {
 
   get open() { return this.modalService.sandboxProvider() !== null; }
 
+  /** What this provider supports: a name, several folders, the Huddle firewall. */
+  get features(): ProviderFeatures { return providerFeatures(this.provider); }
+
+  /** Another folder row may be added. */
+  get canAddFolder(): boolean {
+    const max = this.features.maxWorkspaces;
+    return max === undefined || this.mounts.length < max;
+  }
+
   /** A provider sandboxes can be created with right now: switched on and reachable. */
   get usable(): boolean { return !!this.provider && this.provider.enabled && this.provider.available; }
 
@@ -203,6 +212,7 @@ export class CreateSandboxModalComponent {
         this.provider = (r.providers ?? []).find((p) => p.id === providerId) ?? null;
         this.providersLoaded = true;
         if (this.provider && !this.provider.agents.includes(this.sbxAgent)) this.sbxAgent = this.provider.agents[0] ?? '';
+        this.fitToProvider();
       },
       error: (e) => {
         this.providersLoaded = true;
@@ -211,7 +221,18 @@ export class CreateSandboxModalComponent {
     });
   }
 
-  addMount(): void { this.mounts.push(this.newRow()); }
+  // A provider that names its sandboxes itself or takes fewer folders: drop
+  // what it would refuse (remembered folders from another provider, a typed name).
+  private fitToProvider(): void {
+    const f = this.features;
+    if (!f.names) this.sbxName = '';
+    if (f.maxWorkspaces !== undefined && this.mounts.length > f.maxWorkspaces) {
+      this.mounts = this.mounts.slice(0, Math.max(1, f.maxWorkspaces));
+      this.fixPrimary();
+    }
+  }
+
+  addMount(): void { if (this.canAddFolder) this.mounts.push(this.newRow()); }
 
   // Ctrl-click several folders in the picker and every one of them lands as its
   // own row. Purely additive: filled rows stay, a folder already there is not added twice.
@@ -219,6 +240,7 @@ export class CreateSandboxModalComponent {
     const known = new Set(this.mounts.map((m) => m.hostPath.trim().toLowerCase()).filter(Boolean));
     for (const path of paths) {
       if (known.has(path.toLowerCase())) continue;
+      if (!this.mounts.some((m) => !m.hostPath.trim()) && !this.canAddFolder) break;
       known.add(path.toLowerCase());
       let row = this.mounts.find((m) => !m.hostPath.trim());
       if (!row) {
@@ -260,13 +282,17 @@ export class CreateSandboxModalComponent {
 
   private validate(): string | null {
     if (!this.usable) return this.unusableHint || 'This environment type is not available right now';
-    const name = this.sbxName.trim();
+    const name = this.features.names ? this.sbxName.trim() : '';
     if (name && !SANDBOX_NAME_PATTERN.test(name)) {
       return 'Name: lower-case letters, digits and dashes only, starting with a letter or digit (max 63)';
     }
     if (!this.sbxAgent) return 'Pick an agent';
     const folders = this.workspaces();
     if (folders.length === 0) return 'Add at least one folder';
+    const max = this.features.maxWorkspaces;
+    if (max !== undefined && folders.length > max) {
+      return max === 1 ? `${this.provider!.label} takes one project folder` : `${this.provider!.label} takes at most ${max} folders`;
+    }
     // Empty rows are dropped, so a read-only row can end up first; the provider
     // would then make it writable without asking.
     if (folders[0].readOnly) return `${folders[0].path} is marked read-only, but the first folder is where the agent starts and is always writable. Put a writable folder first.`;
@@ -288,7 +314,7 @@ export class CreateSandboxModalComponent {
     this.loading = true;
     this.status = 'Creating sandbox… (this can take a few minutes the first time)';
     this.api.createSandbox(p.id, {
-      name: this.sbxName.trim() || undefined,
+      name: (this.features.names && this.sbxName.trim()) || undefined,
       agent: this.sbxAgent,
       workspaces: this.workspaces(),
     }).subscribe({

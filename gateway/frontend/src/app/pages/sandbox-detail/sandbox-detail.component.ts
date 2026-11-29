@@ -1,7 +1,7 @@
 import { Component, inject, signal, computed, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { ApiService, HOST_PIPE_OFFLINE_HINT, SandboxInfo, isHostPipeOffline, isProviderDisabled } from '../../core/services/api.service';
+import { ApiService, HOST_PIPE_OFFLINE_HINT, SandboxInfo, isHostPipeOffline, isProviderDisabled, providerFeatures } from '../../core/services/api.service';
 import { StateService } from '../../core/services/state.service';
 import { Rule } from '../../core/models/rule.model';
 import { PendingRequestsComponent, buildDomainRequests, buildPathRequests } from '../../shared/components/pending-requests/pending-requests.component';
@@ -30,6 +30,8 @@ export class SandboxDetailComponent {
   readonly scope = `${this.provider}:${this.name}`;
 
   providerLabel = signal(this.provider);
+  /** Its traffic goes through the Huddle firewall (false for Firebrick: its own network rules). */
+  firewall = signal(true);
   sandbox = signal<SandboxInfo | null>(null);
   loading = signal(true);
   error = signal<string | null>(null);
@@ -56,7 +58,7 @@ export class SandboxDetailComponent {
     this.api.listEnvironments().subscribe({
       next: ({ providers }) => {
         const p = (providers ?? []).find(x => x.id === this.provider);
-        if (p) this.providerLabel.set(p.label);
+        if (p) { this.providerLabel.set(p.label); this.firewall.set(providerFeatures(p).firewall); }
       },
       error: () => undefined,
     });

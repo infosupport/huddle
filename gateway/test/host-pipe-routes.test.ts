@@ -32,7 +32,7 @@ const recreates: string[] = [];
 const fake: EnvironmentProvider = {
   id: 'fake',
   label: 'Fake',
-  status: async () => ({ id: 'fake', label: 'Fake', enabled, available: true, version: '1', agents: ['a'] }),
+  status: async () => ({ id: 'fake', label: 'Fake', enabled, available: true, version: '1', agents: ['a'], features: { names: true, firewall: true, recreate: true } }),
   list: async () => {
     if (!enabled) throw new ProviderDisabledError('off');
     return existing;
@@ -137,7 +137,7 @@ describe.skipIf(!sqliteAvailable)('host pipe routes', () => {
 
   it('GET /api/environments geeft provider-status; offline → 503', async () => {
     let r = await app.inject({ method: 'GET', url: '/api/environments' });
-    expect(r.json()).toEqual({ providers: [{ id: 'fake', label: 'Fake', enabled: true, available: true, version: '1', agents: ['a'] }] });
+    expect(r.json()).toEqual({ providers: [{ id: 'fake', label: 'Fake', enabled: true, available: true, version: '1', agents: ['a'], features: { names: true, firewall: true, recreate: true } }] });
     const orig = fake.status;
     fake.status = async () => { throw new HostPipeError('host_pipe_offline'); };
     r = await app.inject({ method: 'GET', url: '/api/environments' });

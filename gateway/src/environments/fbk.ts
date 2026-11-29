@@ -172,7 +172,8 @@ export class FbkProvider implements EnvironmentProvider {
   }
 
   async status(): Promise<ProviderStatus> {
-    const base: ProviderStatus = { id: this.id, label: this.label, enabled: this.isEnabled(), available: false, agents: [...FBK_AGENTS] };
+    const base: ProviderStatus = { id: this.id, label: this.label, enabled: this.isEnabled(), available: false, agents: [...FBK_AGENTS],
+      features: { names: false, maxWorkspaces: 1, firewall: false, recreate: false } };
     try {
       const r = await this.run(['--version']);
       if (r.code !== 0) return { ...base, error: failure(r, 'fbk --version failed').message };

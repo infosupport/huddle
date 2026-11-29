@@ -73,4 +73,19 @@ describe('CreateSandboxModal', () => {
     expect(api.createSandbox).not.toHaveBeenCalled();
     expect(c.error).toMatch(/read-only/);
   });
+
+  it('Firebrick: one project folder and no name, whatever was remembered or typed', () => {
+    localStorage.setItem('huddle.sandbox-modal.v1', JSON.stringify({ mounts: [{ hostPath: '/w/app' }, { hostPath: '/w/docs', readOnly: true }] }));
+    providers = [sbx({ id: 'fbk', label: 'Firebrick', agents: ['shell'],
+      features: { names: false, maxWorkspaces: 1, firewall: false, recreate: false } })];
+    const c = open('fbk');
+    expect(c.mounts.map(m => m.hostPath)).toEqual(['/w/app']);
+    expect(c.canAddFolder).toBe(false);
+    c.addMount();
+    c.onFoldersPicked(['/w/other']);
+    expect(c.mounts.length).toBe(1);
+    c.sbxName = 'typed-anyway';
+    c.confirm();
+    expect(api.createSandbox).toHaveBeenCalledWith('fbk', { name: undefined, agent: 'shell', workspaces: [{ path: '/w/app', readOnly: false }] });
+  });
 });

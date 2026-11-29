@@ -69,7 +69,7 @@
     <div class="section-head">
       <h2 class="section-title">{{ p.label }}</h2>
       <span class="state" [class.state--on]="p.enabled">{{ p.enabled ? 'On' : 'Off' }}</span>
-      <a class="section-link" routerLink="/settings" fragment="dev-environments">{{ p.enabled ? 'Switch off' : 'Switch on' }} / recreate in Settings →</a>
+      <a class="section-link" routerLink="/settings" fragment="dev-environments">{{ p.enabled ? 'Switch off' : 'Switch on' }}{{ feat(p).recreate ? ' / recreate' : '' }} in Settings →</a>
       <button class="btn btn--accent btn-sm" (click)="modal.openSandbox(p.id)"
               [disabled]="!p.enabled || !p.available || !!p.recreate?.running"
               [title]="!p.enabled ? p.label + ' is switched off in Huddle' : !p.available ? p.label + ' is unavailable' : 'Create ' + p.label">
@@ -87,7 +87,7 @@
       } @else {
         <table class="data-table">
           <thead>
-            <tr><th>Sandbox</th><th>Status</th><th>Requested</th><th class="col-actions">Actions</th></tr>
+            <tr><th>Sandbox</th><th>Status</th>@if (feat(p).firewall) {<th>Requested</th>}<th class="col-actions">Actions</th></tr>
           </thead>
           <tbody>
             @for (e of sandboxRows(p.id); track e.name) {
@@ -104,6 +104,7 @@
                   </div>
                 </td>
                 <td><span class="status" [ngClass]="e.running ? 'status--running' : 'status--stopped'">{{ e.statusLabel }}</span></td>
+                @if (feat(p).firewall) {
                 <td>
                   @if (e.requested > 0) {
                     <a class="badge-pill yellow" [routerLink]="detailLink(e)">{{ e.requested }}</a>
@@ -111,6 +112,7 @@
                     <span class="badge-pill muted">0</span>
                   }
                 </td>
+                }
                 <td class="col-actions" (click)="$event.stopPropagation()">
                   <button class="btn btn-ghost btn-sm" [routerLink]="detailLink(e)">Detail</button>
                   @if (e.managed) {
@@ -120,13 +122,13 @@
               </tr>
             } @empty {
               @if (loadingSandboxes()) {
-                <tr><td colspan="4"><p class="empty-note"><span class="spinner"></span> Loading sandboxes… (asking the host agent)</p></td></tr>
+                <tr><td [attr.colspan]="feat(p).firewall ? 4 : 3"><p class="empty-note"><span class="spinner"></span> Loading sandboxes… (asking the host agent)</p></td></tr>
               } @else {
-                <tr><td colspan="4"><p class="empty-note">No sandboxes yet — use + {{ p.label }}.</p></td></tr>
+                <tr><td [attr.colspan]="feat(p).firewall ? 4 : 3"><p class="empty-note">No sandboxes yet — use + {{ p.label }}.</p></td></tr>
               }
             }
             @if (loadingSandboxes() && sandboxRows(p.id).length) {
-              <tr><td colspan="4"><p class="loading-row"><span class="spinner"></span> Loading sandboxes…</p></td></tr>
+              <tr><td [attr.colspan]="feat(p).firewall ? 4 : 3"><p class="loading-row"><span class="spinner"></span> Loading sandboxes…</p></td></tr>
             }
           </tbody>
         </table>

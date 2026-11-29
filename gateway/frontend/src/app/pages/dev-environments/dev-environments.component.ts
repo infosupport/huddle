@@ -6,7 +6,7 @@ import { StateService } from '../../core/services/state.service';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import {
-  ApiService, HOST_PIPE_OFFLINE_HINT, ProviderStatus, SandboxInfo, isHostPipeOffline, isProviderDisabled,
+  ApiService, HOST_PIPE_OFFLINE_HINT, ProviderStatus, providerFeatures, SandboxInfo, isHostPipeOffline, isProviderDisabled,
 } from '../../core/services/api.service';
 import { ModalService } from '../../core/services/modal.service';
 import { Container } from '../../core/models/container.model';
@@ -177,6 +177,9 @@ export class DevEnvironmentsComponent {
 
   // ── Providers (switched on/off and recreated in Settings) ────────────────
   isRecreating(p: ProviderStatus): boolean { return !!p.recreate?.running; }
+  /** What a provider supports (firewall requests, recreate). */
+  feat(p: ProviderStatus) { return providerFeatures(p); }
+
   /** The sandbox rows of one provider, for its section. */
   sandboxRows(providerId: string): EnvRow[] { return this.rows().filter(r => r.type === 'sandbox' && r.provider === providerId); }
 

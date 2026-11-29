@@ -55,6 +55,23 @@ export interface HostPipeStatus {
 
 // An environment provider (Docker Sandboxes today) and whether it can be used
 // right now. Nothing here is provider-specific: the API names and labels them.
+/** What a provider supports; the portal shows only what applies. */
+export interface ProviderFeatures {
+  /** A create may carry a name. False: the provider names the sandbox itself. */
+  names: boolean;
+  /** Most project folders per sandbox; absent = no limit. */
+  maxWorkspaces?: number;
+  /** Sandbox traffic goes through the Huddle firewall (rules and requests per sandbox). */
+  firewall: boolean;
+  /** "Recreate all" does something. */
+  recreate: boolean;
+}
+
+/** A provider's features; an older gateway sends none and means Docker Sandbox's. */
+export function providerFeatures(p: ProviderStatus | null | undefined): ProviderFeatures {
+  return p?.features ?? { names: true, firewall: true, recreate: true };
+}
+
 export interface ProviderStatus {
   id: string;
   label: string;
@@ -66,6 +83,7 @@ export interface ProviderStatus {
   /** Why it cannot be switched on here (e.g. the CLI did not publish the egress port). */
   unavailableReason?: string;
   agents: string[];
+  features?: ProviderFeatures;
   /** The last (or running) "recreate every sandbox" run. */
   recreate?: RecreateState;
 }

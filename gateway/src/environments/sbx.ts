@@ -463,6 +463,7 @@ export class SbxProvider implements EnvironmentProvider {
       enabled: this.isEnabled(),
       available: false,
       agents: [...SBX_AGENTS],
+      features: { names: true, firewall: true, recreate: true },
       ...(this.hostPort === null ? { unavailableReason: NO_PORT } : {}),
       ...(this.recreate ? { recreate: structuredClone(this.recreate) } : {}),
     };
