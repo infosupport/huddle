@@ -44,6 +44,7 @@ export const FBK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const CREATE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const PIPE_GRACE_MS = 10_000;
+const DAEMON_STARTING_RE = /failed to connect to the daemon|daemon exited unexpectedly/i;
 
 type PipeCall = Pick<HostPipe, 'call'>;
 
@@ -211,13 +212,24 @@ export class FbkProvider implements EnvironmentProvider {
     private readonly env: FbkEgressEnv = liveFbkEgressEnv,
   ) {}
 
-  private run(args: string[], timeoutMs = DEFAULT_TIMEOUT_MS, cwd?: string): Promise<RunResult> {
-    return this.pipe.call<RunResult>(
+  private async run(args: string[], timeoutMs = DEFAULT_TIMEOUT_MS, cwd?: string): Promise<RunResult> {
+    const once = () => this.pipe.call<RunResult>(
       'tool.run',
       { tool: 'fbk', args, timeoutMs, ...(cwd ? { cwd } : {}) },
       { timeoutMs: timeoutMs + PIPE_GRACE_MS },
     );
+    const r = await once();
+    // Every fbk command starts the daemon when it is not running; two commands at
+    // a cold start race for it and the loser fails. The daemon is up by then.
+    if (r.code !== 0 && DAEMON_STARTING_RE.test(r.stderr)) {
+      await new Promise((res) => setTimeout(res, this.retryDelayMs));
+      return once();
+    }
+    return r;
   }
+
+  /** Wait before retrying a command that lost the daemon start race (tests: 0). */
+  retryDelayMs = 2_000;
 
   // One Firebrick command at a time from Huddle, so a remove cannot land in the middle of a create.
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -441,7 +453,8 @@ export class FbkProvider implements EnvironmentProvider {
     if (!ip) return false;
     let listed: FbkListed[];
     try {
-      listed = await this.listAll();
+      // In the queue, like every command that changes something: not alongside a create.
+      listed = await this.exclusive(() => this.listAll());
     } catch (err: any) {
       // Firebrick not installed (or a host agent without it): nothing to repair here.
       if (err?.code === 'tool_missing' || err?.code === 'not_allowed') return true;

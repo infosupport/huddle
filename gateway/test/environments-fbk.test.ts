@@ -262,6 +262,16 @@ describe('FbkProvider', () => {
     expect(runs).toBe(2);
   });
 
+  it('retries a command once when it lost the race to start the Firebrick daemon', async () => {
+    const lost = { code: 1, stderr: 'Error: failed to connect to the daemon\n  1: the firebrick daemon exited unexpectedly (exit status: 1)' };
+    const pipe = fakePipe([{ text: null } as any, lost, { code: 0 }, LOCKED as any, LS_EMPTY, { code: 0 }, LS_ONE, { code: 0 }, PROBE_OK]);
+    const p = prov(pipe as any);
+    p.retryDelayMs = 0;
+    const r = await p.create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(true);
+    expect(pipe.calls.filter((c) => c.args?.args?.[0] === 'init').length).toBe(2);
+  });
+
   it('refuses when the gateway address is unknown', async () => {
     const r = await prov(fakePipe([]) as any, memStore(), { gatewayIp: async () => null, caPem: () => '' })
       .create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
