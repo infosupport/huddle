@@ -40,7 +40,7 @@
             <div class="sc-field">
               @if (features.maxWorkspaces === 1) {
                 <div class="sc-label">Project folder</div>
-                <p class="mount-hint muted">{{ provider?.label }} names the sandbox after this folder (or the <code>name</code> in its config file) and mounts it writable.</p>
+                <p class="mount-hint muted">{{ provider?.label }} names the sandbox itself (or uses the <code>name</code> in the folder's config file) and mounts the folder writable.</p>
               } @else {
                 <div class="sc-label">Project folders</div>
                 <p class="mount-hint muted">The first folder is where the agent starts and is always writable. Every folder appears in the sandbox at the same path as on your host.</p>
