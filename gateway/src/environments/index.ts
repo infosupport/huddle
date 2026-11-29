@@ -4,6 +4,7 @@
 import { hostPipe } from '../host-pipe';
 import { SbxProvider } from './sbx';
 import { dbSbxStore } from './sbx-store';
+import { FbkProvider, dbFbkStore } from './fbk';
 import type { EnvironmentProvider } from './types';
 
 export * from './types';
@@ -11,7 +12,10 @@ export * from './types';
 /** The sbx provider itself: the egress listener tells it about reset-secret hits. */
 export const sbxProvider = new SbxProvider(hostPipe, dbSbxStore);
 
-const providers: EnvironmentProvider[] = [sbxProvider];
+/** Firebrick: microVM sandboxes per project folder (environments/fbk.ts). */
+export const fbkProvider = new FbkProvider(hostPipe, dbFbkStore);
+
+const providers: EnvironmentProvider[] = [sbxProvider, fbkProvider];
 
 export function listProviders(): EnvironmentProvider[] {
   return [...providers];

@@ -21,6 +21,8 @@ export interface ToolSpec {
 
 export const TOOLS: Record<string, ToolSpec> = {
   sbx: { bins: ['sbx', 'sbx.exe'], env: 'HUDDLE_SBX_BIN' },
+  // Firebrick (https://firebrick-sandbox.dev): one microVM per project folder.
+  fbk: { bins: ['fbk', 'fbk.exe'], env: 'HUDDLE_FBK_BIN' },
 };
 
 export interface ToolRunResult {
@@ -101,11 +103,12 @@ export function execTool(
   args: string[],
   timeoutMs: number,
   maxBytes: number = MAX_OUTPUT_BYTES,
+  cwd?: string,
 ): Promise<ToolRunResult> {
   return new Promise((resolve, reject) => {
     let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
-      child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false });
+      child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false, ...(cwd ? { cwd } : {}) });
     } catch (err) {
       reject(err);
       return;
@@ -177,7 +180,7 @@ export function execTool(
 
 /** The `tool.run` op. */
 export async function toolRun(args: Record<string, unknown>): Promise<ToolRunResult> {
-  const { tool, args: argv, timeoutMs } = args;
+  const { tool, args: argv, timeoutMs, cwd } = args;
   if (typeof tool !== 'string' || !tool) throw new PipeError('bad_request', 'tool must be a non-empty string');
   if (!Array.isArray(argv) || !argv.every((a) => typeof a === 'string')) {
     throw new PipeError('bad_request', 'args must be an array of strings');
@@ -187,12 +190,24 @@ export async function toolRun(args: Record<string, unknown>): Promise<ToolRunRes
     throw new PipeError('bad_request', 'timeoutMs must be a positive number');
   }
 
+  // Optional working directory: Firebrick derives the sandbox from the folder it
+  // runs in. Only an absolute path to an existing directory; the gateway has
+  // already held it to the mount rules (no ~/.huddle and the like).
+  if (cwd !== undefined) {
+    if (typeof cwd !== 'string' || !cwd || cwd.includes('\0') || !path.isAbsolute(cwd)) {
+      throw new PipeError('bad_request', 'cwd must be an absolute path');
+    }
+    let isDir = false;
+    try { isDir = fs.statSync(cwd).isDirectory(); } catch { isDir = false; }
+    if (!isDir) throw new PipeError('bad_request', `cwd is not a directory on the host: ${cwd}`);
+  }
+
   const resolved = resolveTool(tool);
   if ('error' in resolved) throw resolved.error;
 
   const timeout = Math.min(Math.round((timeoutMs as number | undefined) ?? DEFAULT_TOOL_TIMEOUT_MS), MAX_TOOL_TIMEOUT_MS);
   try {
-    return await execTool(resolved.path, argv as string[], timeout);
+    return await execTool(resolved.path, argv as string[], timeout, MAX_OUTPUT_BYTES, cwd as string | undefined);
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
     if (e.code === 'ENOENT') throw new PipeError('tool_missing', `${tool} disappeared from ${resolved.path}`);

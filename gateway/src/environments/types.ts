@@ -1,5 +1,5 @@
 // Environment providers (docs/host-pipe.md): a host-side tool that makes
-// sandboxes, driven through the host pipe. sbx is the first one; adding another
+// sandboxes, driven through the host pipe: sbx and fbk (Firebrick). Adding another
 // is one file in this folder plus its binary in the host agent's TOOLS. Nothing
 // in the API, the pipe or the portal is provider-specific.
 

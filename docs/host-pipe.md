@@ -65,7 +65,7 @@ Error codes: `bad_request`, `unknown_op`, `not_found`, `not_allowed`, `tool_miss
 | `host.info` | `{}` | `{ platform, version, home, tools: { [name]: { available, path?, version? } } }` |
 | `fs.list` | `{ path?: string }` | `HostFolderListing` (below). No `path` → the roots. |
 | `fs.resolve` | `{ paths: string[] }` (at most 64, absolute) | `{ paths: (string \| null)[] }`: each path with links followed, in Huddle notation; `null` when it does not exist. |
-| `tool.run` | `{ tool: string, args: string[], timeoutMs?: number }` | `{ code: number, stdout: string, stderr: string }` |
+| `tool.run` | `{ tool: string, args: string[], timeoutMs?: number, cwd?: string }` (`cwd`: absolute path to an existing folder) | `{ code: number, stdout: string, stderr: string }` |
 | `sbx.links` | `{ name: string, links: { id, hostPath, readOnly }[] }` | `{ rw: string \| null, ro: string \| null, skipped: { id, reason }[] }` |
 | `sbx.kit` | `{ caPem: string, format?: 2 \| 3 }` | `{ dir: string, format: 2 \| 3 }` |
 | `ssh.key` | `{}` | `{ publicKey: string }` |
@@ -274,3 +274,24 @@ under a rule scope of its own: `sbx:<name>`.
   still import the file). Path mode needs inspection, so the two exclude each other; putting a domain
   in path mode switches inspection back on.
 
+### fbk (Firebrick, second provider)
+
+[Firebrick](https://github.com/insuT0ver/firebrick) runs each project in a microVM. It is driven the same way
+as sbx, via `tool.run` with tool `fbk` (`fbk`/`fbk.exe` on PATH, or `HUDDLE_FBK_BIN`):
+
+- status: `fbk --version`
+- list: `fbk ls --format json` (`[{ name, status, hostname }]`)
+- create: `fbk start --yes`, run with `cwd` = the project folder, timeout 15 min. Firebrick derives the sandbox
+  from the folder it runs in and names it itself; the gateway lists before and after to find the new one and
+  remembers its folder (setting `fbk.workspaces`).
+- remove: `fbk rm [--force] <name>`
+- IDE: VS Code / JetBrains over ssh to `<name>.fbk`, folder `/workspaces/<leaf of the project folder>`.
+
+Limits, for now:
+
+- One project folder per sandbox, no name in the spec (Firebrick picks it), agent `shell` only. Extra mounts,
+  env and network rules come from the project's own `.firebrick.yml`.
+- Egress does **not** go through the Huddle firewall: Firebrick's own network policy
+  (`network.allow/deny/enforce` in `.firebrick.yml`) applies. Recreate-all is a no-op.
+- `tool.run`'s `cwd` was added for this. An older host agent does not allowlist `fbk` at all (`not_allowed`,
+  shown as "update the Huddle CLI"), so it can never run `fbk start` in the wrong folder.
