@@ -8,13 +8,18 @@
 // sbx, every command is an argv array for the host agent's `tool.run` (never a
 // shell) and every value in it is validated here first.
 //
-// Egress: Firebrick enforces its own network policy inside the VM (allow/deny
-// rules in `.firebrick.yml`, HTTPS checked by host name). Huddle does not route a
-// Firebrick sandbox through its own firewall yet; see docs/host-pipe.md.
+// Egress goes through the Huddle firewall (fbk-egress.ts, docs/host-pipe.md "fbk
+// egress"): before the start Huddle sets `network.enforce: true` with the gateway
+// as the only allowed address, and after it trusts the Huddle CA and points the
+// sandbox at the gateway's proxy with a secret of its own.
 
 import { hostPipe, HostPipe } from '../host-pipe';
 import { normalizeHostPath, hostPathError, hostPathLeaf, huddleHomeMountError, resolvedHuddleHomeError } from '../host-path';
-import { getSetting, setSetting } from '../db';
+import { getSetting, setSetting, saveSandboxIdentity, sandboxByProxySecretHash, sandboxProxySecretHash } from '../db';
+import { getCaCertPem } from '../tls-ca';
+import { inspectContainer } from '../docker';
+import { hashProxySecret, newProxySecret, redactProxyUrls } from './sbx-egress';
+import { FBK_PROBE_SCRIPT, FBK_PROVISION_SCRIPT, fbkProxyUrl, parseFbkNetwork, pickGatewayIp } from './fbk-egress';
 import {
   EnvironmentProvider,
   IdeKind,
@@ -49,10 +54,35 @@ export interface FbkStore {
   /** Sandbox name → the workspace it was created for, so the IDE opens the right folder. */
   workspaces(): Record<string, string>;
   setWorkspace(name: string, path: string | null): void;
+  /** Stores the hash of a sandbox's proxy secret (its identity at the gateway). */
+  saveIdentity(name: string, secretHash: string): void;
+  byHash(secretHash: string): string | null;
+  identified(name: string): boolean;
+  /** The gateway address the sandboxes were last pointed at. */
+  egressIp(): string | null;
+  setEgressIp(ip: string): void;
 }
+
+/** Where the gateway is, and the CA sandboxes must trust: injected for tests. */
+export interface FbkEgressEnv {
+  gatewayIp(): Promise<string | null>;
+  caPem(): string;
+}
+
+export const liveFbkEgressEnv: FbkEgressEnv = {
+  async gatewayIp() {
+    try {
+      return pickGatewayIp(await inspectContainer('huddle'));
+    } catch {
+      return pickGatewayIp({});
+    }
+  },
+  caPem: () => getCaCertPem(),
+};
 
 const ENABLED_KEY = 'fbk.enabled';
 const WORKSPACES_KEY = 'fbk.workspaces';
+const EGRESS_IP_KEY = 'fbk.egress.ip';
 
 function readWorkspaces(): Record<string, string> {
   try {
@@ -73,6 +103,11 @@ export const dbFbkStore: FbkStore = {
     else all[name] = path;
     setSetting(WORKSPACES_KEY, JSON.stringify(all));
   },
+  saveIdentity: (name, secretHash) => saveSandboxIdentity('fbk', name, secretHash, '{}'),
+  byHash: (secretHash) => sandboxByProxySecretHash('fbk', secretHash),
+  identified: (name) => sandboxProxySecretHash('fbk', name) !== null,
+  egressIp: () => getSetting(EGRESS_IP_KEY),
+  setEgressIp: (ip) => setSetting(EGRESS_IP_KEY, ip),
 };
 
 /** The one workspace Firebrick gets: normalized and held to the mount rules. */
@@ -146,6 +181,7 @@ export class FbkProvider implements EnvironmentProvider {
   constructor(
     private readonly pipe: PipeCall = hostPipe,
     private readonly store: FbkStore = dbFbkStore,
+    private readonly env: FbkEgressEnv = liveFbkEgressEnv,
   ) {}
 
   private run(args: string[], timeoutMs = DEFAULT_TIMEOUT_MS, cwd?: string): Promise<RunResult> {
@@ -173,7 +209,7 @@ export class FbkProvider implements EnvironmentProvider {
 
   async status(): Promise<ProviderStatus> {
     const base: ProviderStatus = { id: this.id, label: this.label, enabled: this.isEnabled(), available: false, agents: [...FBK_AGENTS],
-      features: { names: false, maxWorkspaces: 1, firewall: false, recreate: false } };
+      features: { names: false, maxWorkspaces: 1, firewall: true, recreate: false } };
     try {
       const r = await this.run(['--version']);
       if (r.code !== 0) return { ...base, error: failure(r, 'fbk --version failed').message };
@@ -218,6 +254,13 @@ export class FbkProvider implements EnvironmentProvider {
         steps.push({ label: 'Check the folder', command: '', code: 1, stdout: '', stderr: `workspace path ${linkProblem}` });
         return false;
       }
+      const gatewayIp = await this.env.gatewayIp();
+      if (!gatewayIp) {
+        steps.push({ label: 'Find the Huddle gateway', command: '', code: 1, stdout: '',
+          stderr: "the gateway's container address is unknown, so the sandbox's traffic cannot be routed through Huddle" });
+        return false;
+      }
+      if (!(await this.lockToGateway(workspace, gatewayIp, steps))) return false;
       const before = new Set((await this.listAll()).map((s) => s.name));
       // --yes: the user asked for this sandbox in the portal; Firebrick would
       // otherwise wait on a terminal prompt to approve the folder's settings.
@@ -235,9 +278,95 @@ export class FbkProvider implements EnvironmentProvider {
       }
       name = made.name;
       this.store.setWorkspace(name, workspace);
-      return true;
+      return this.provision(name, workspace, gatewayIp, steps);
     });
     return { name, ok, steps };
+  }
+
+  private async step(steps: SandboxStep[], label: string, args: string[], cwd: string, timeoutMs = DEFAULT_TIMEOUT_MS, shown?: string[]): Promise<RunResult> {
+    const r = await this.run(args, timeoutMs, cwd);
+    steps.push({ label, command: displayCommand(shown ?? args, cwd), code: r.code,
+      stdout: redactProxyUrls(r.stdout), stderr: redactProxyUrls(r.stderr) });
+    return r;
+  }
+
+  /**
+   * `.firebrick.yml` such that the sandbox can only reach the gateway: enforce on,
+   * the gateway the one allowed address. Allow rules of the user's own are
+   * refused, not removed: Huddle's firewall rules replace them, and the file is
+   * theirs. A gateway address from an earlier run is moved to deny.
+   */
+  private async lockToGateway(workspace: string, gatewayIp: string, steps: SandboxStep[]): Promise<boolean> {
+    let spec = await this.readSpec(workspace);
+    if (spec === null) {
+      if ((await this.step(steps, 'Create .firebrick.yml', ['init'], workspace)).code !== 0) return false;
+      spec = await this.readSpec(workspace);
+    }
+    const net = spec === null ? null : parseFbkNetwork(spec);
+    if (!net) {
+      steps.push({ label: 'Read .firebrick.yml', command: '', code: 1, stdout: '',
+        stderr: "Huddle cannot read the network section of .firebrick.yml; write it as 'network:' with enforce/allow/deny keys" });
+      return false;
+    }
+    const previous = this.store.egressIp();
+    const own = net.allow.filter((a) => a !== gatewayIp && a !== previous);
+    if (own.length) {
+      steps.push({ label: 'Check network rules', command: '', code: 1, stdout: '',
+        stderr: `.firebrick.yml allows ${own.join(', ')}; with Huddle as the firewall the sandbox may only reach the gateway. ` +
+          'Remove these network.allow rules and allow the hosts in Huddle instead.' });
+      return false;
+    }
+    if (!net.enabled) {
+      steps.push({ label: 'Check network rules', command: '', code: 1, stdout: '',
+        stderr: '.firebrick.yml switches the network off (network.enabled: false), so the sandbox cannot reach Huddle either' });
+      return false;
+    }
+    if (previous && previous !== gatewayIp && net.allow.includes(previous)) {
+      if ((await this.step(steps, 'Drop the old gateway address', ['network', 'deny', '--yes', previous], workspace, CREATE_TIMEOUT_MS)).code !== 0) return false;
+    }
+    if (!net.allow.includes(gatewayIp)) {
+      if ((await this.step(steps, 'Allow only the Huddle gateway', ['network', 'allow', '--yes', gatewayIp], workspace, CREATE_TIMEOUT_MS)).code !== 0) return false;
+    }
+    if (!net.enforce) {
+      if ((await this.step(steps, 'Enforce the network rules', ['network', 'policy', 'enable'], workspace, CREATE_TIMEOUT_MS)).code !== 0) return false;
+    }
+    this.store.setEgressIp(gatewayIp);
+    return true;
+  }
+
+  private async readSpec(workspace: string): Promise<string | null> {
+    try {
+      const r = await this.pipe.call<{ text: string | null }>('fbk.spec', { cwd: workspace }, { timeoutMs: 10_000 });
+      return typeof r?.text === 'string' ? r.text : null;
+    } catch (err: any) {
+      if (err?.code === 'unknown_op') throw new ToolFailedError('the host agent cannot read .firebrick.yml yet: update the Huddle CLI', 1);
+      throw err;
+    }
+  }
+
+  /**
+   * In the sandbox, as root: trust the Huddle CA and use the gateway as proxy,
+   * with a new secret (its identity at the gateway). Then check the route.
+   */
+  private async provision(name: string, workspace: string, gatewayIp: string, steps: SandboxStep[]): Promise<boolean> {
+    const secret = newProxySecret();
+    const url = fbkProxyUrl(name, secret, gatewayIp);
+    this.store.saveIdentity(name, hashProxySecret(secret));
+    const shownUrl = fbkProxyUrl(name, '***', gatewayIp);
+    const prov = await this.step(steps, 'Route traffic through Huddle',
+      ['run', 'sudo', 'sh', '-c', FBK_PROVISION_SCRIPT, 'huddle', url, this.env.caPem()], workspace, 120_000,
+      ['run', 'sudo', 'sh', '-c', '<huddle proxy + CA setup>', 'huddle', shownUrl, '<huddle CA>']);
+    if (prov.code !== 0) return false;
+    const probe = await this.step(steps, 'Check the route', ['run', 'sh', '-c', FBK_PROBE_SCRIPT, 'probe', url], workspace, 60_000,
+      ['run', 'sh', '-c', FBK_PROBE_SCRIPT, 'probe', shownUrl]);
+    const code = probe.stdout.trim();
+    if (probe.code !== 0 || !/^\d{3}$/.test(code) || code === '000' || code === '407') {
+      const last = steps[steps.length - 1];
+      last.code = last.code || 1;
+      last.stderr = `the sandbox did not reach the Huddle proxy at ${gatewayIp} (HTTP ${code || 'none'})`;
+      return false;
+    }
+    return true;
   }
 
   async remove(name: string, opts: { force: boolean }): Promise<void> {
@@ -265,15 +394,47 @@ export class FbkProvider implements EnvironmentProvider {
     return { link: buildIdeLink(ide, info.hostname, folder), sshHost: info.hostname };
   }
 
-  // Nothing to reconfigure on the host: Firebrick keeps its own network policy.
-  // Off means Huddle leaves Firebrick alone (no list, no create, no remove).
+  /**
+   * After a gateway (re)start: a sandbox Huddle made but that is not routed
+   * through the current gateway address (the container got another IP, or it was
+   * made before Huddle routed Firebrick) is locked to it and provisioned again.
+   * True when done; false to try again later (host pipe not answering).
+   */
+  async reconcile(): Promise<boolean> {
+    if (!this.isEnabled()) return true;
+    const ip = await this.env.gatewayIp();
+    if (!ip) return true;
+    let listed: FbkListed[];
+    try {
+      listed = await this.listAll();
+    } catch (err: any) {
+      if (err?.code === 'host_pipe_offline') return false;
+      throw err;
+    }
+    const moved = this.store.egressIp() !== null && this.store.egressIp() !== ip;
+    const workspaces = this.store.workspaces();
+    for (const s of listed) {
+      const ws = workspaces[s.name];
+      if (!ws || (!moved && this.store.identified(s.name))) continue;
+      await this.exclusive(async () => {
+        const steps: SandboxStep[] = [];
+        const ok = (await this.lockToGateway(ws, ip, steps)) && (await this.provision(s.name, ws, ip, steps));
+        if (!ok) console.error(`[fbk] could not route ${s.name} through Huddle:`, steps.map((x) => `${x.label}: ${x.stderr}`).join('; '));
+      });
+    }
+    return true;
+  }
+
+  // Off means Huddle leaves Firebrick alone (no list, no create, no remove). Its
+  // sandboxes stay locked to the gateway, which then answers them with 407: switch
+  // Huddle on again, or edit network in .firebrick.yml yourself.
   async setEnabled(enabled: boolean): Promise<SandboxStep[]> {
     this.store.setEnabled(enabled);
     return [];
   }
 
-  // Firebrick needs no recreate to follow Huddle (its egress is its own); `fbk
-  // upgrade` per sandbox is the user's call. Reported as done with no results.
+  // Nothing to recreate: a sandbox keeps its route through Huddle (reconcile
+  // follows a new gateway address). Reported as done with no results.
   async recreateAll(reason: string): Promise<RecreateState> {
     const now = new Date().toISOString();
     return { running: false, reason, startedAt: now, finishedAt: now, results: [] };

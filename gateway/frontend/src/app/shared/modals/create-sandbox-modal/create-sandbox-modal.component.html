@@ -68,7 +68,9 @@
                   <button type="button" class="btn btn-sm" (click)="addMount()"><app-icon name="plus" [size]="14" /> Add folder</button>
                 </div>
               }
-              @if (features.firewall) {
+              @if (features.firewall && features.maxWorkspaces === 1) {
+                <p class="mount-hint muted">Sandbox traffic goes through the Huddle firewall: Huddle locks the project's {{ provider?.label }} config file to the gateway, so allow hosts in Huddle, not in that file. Extra mounts and environment variables still come from it.</p>
+              } @else if (features.firewall) {
                 <p class="mount-hint muted">Sandbox traffic goes through the Huddle firewall. Settings → Folder mappings come along too (host folders only, not Docker volumes) and are linked to their container path inside the sandbox.</p>
               } @else {
                 <p class="mount-hint muted">Not through the Huddle firewall: extra mounts, environment variables and network rules come from the project's own {{ provider?.label }} config file.</p>

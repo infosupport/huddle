@@ -9,9 +9,11 @@ import { restoreSshRelays } from './ssh-link';
 import { initCa } from './tls-ca';
 import { migrateEnvSecretsToUids, purgeOrphanedEnvMappings } from './env-mappings';
 import { sanitizeResolvConf, scheduleSettlingSanitize } from './dns-egress';
-import { sbxProvider } from './environments';
+import { sbxProvider, fbkProvider } from './environments';
 import { sbxEgressIdentify, sbxTrustsHuddleCa } from './environments/sbx-store';
 import { SBX_PROXY_PORT } from './environments/sbx-egress';
+import { FBK_PROXY_PORT, fbkEgressIdentify } from './environments/fbk-egress';
+import { dbFbkStore } from './environments/fbk';
 
 // ECONNRESET / EPIPE are normal client-disconnect events on a TCP server.
 // Without this handler Node.js crashes the process on unhandled 'error' events
@@ -44,6 +46,17 @@ createProxyServer(SBX_PROXY_PORT, {
   intercept: sbxTrustsHuddleCa,
   identify: sbxEgressIdentify(() => sbxProvider.onResetSecretSeen()),
 });
+// Egress of Firebrick sandboxes (docs/host-pipe.md, "fbk egress"): Firebrick lets
+// a sandbox reach only this container's address; each names itself with its own
+// proxy secret. No TLS interception here: with its network policy enforced,
+// Firebrick's own proxy already intercepts TLS in the stream and would not trust
+// a second one behind it, so rules apply per host (CONNECT), not per path.
+createProxyServer(FBK_PROXY_PORT, { identify: fbkEgressIdentify(dbFbkStore), intercept: false });
+function reconcileFbk(): void {
+  fbkProvider.reconcile()
+    .catch((err) => { console.error('[fbk] reconcile failed:', err?.message ?? err); return true; })
+    .then((done) => { if (!done) setTimeout(reconcileFbk, SBX_RECONCILE_RETRY_MS).unref(); });
+}
 // Sandboxes whose secret the gateway lost (it stopped mid-create) are recreated
 // once the host pipe answers; until then, try again every 30 s.
 const SBX_RECONCILE_RETRY_MS = 30_000;
@@ -53,6 +66,7 @@ function reconcileSbx(): void {
     .then((done) => { if (!done) setTimeout(reconcileSbx, SBX_RECONCILE_RETRY_MS).unref(); });
 }
 reconcileSbx();
+reconcileFbk();
 createApiServer().catch(err => {
   console.error('[api] failed to start', err);
   process.exit(1);

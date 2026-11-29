@@ -68,6 +68,7 @@ Error codes: `bad_request`, `unknown_op`, `not_found`, `not_allowed`, `tool_miss
 | `tool.run` | `{ tool: string, args: string[], timeoutMs?: number, cwd?: string }` (`cwd`: absolute path to an existing folder) | `{ code: number, stdout: string, stderr: string }` |
 | `sbx.links` | `{ name: string, links: { id, hostPath, readOnly }[] }` | `{ rw: string \| null, ro: string \| null, skipped: { id, reason }[] }` |
 | `sbx.kit` | `{ caPem: string, format?: 2 \| 3 }` | `{ dir: string, format: 2 \| 3 }` |
+| `fbk.spec` | `{ cwd: string }` (same rules as `tool.run`'s `cwd`) | `{ text: string \| null }`: that folder's `.firebrick.yml` (a regular file, at most 64 KiB), `null` when there is none |
 | `ssh.key` | `{}` | `{ publicKey: string }` |
 | `ssh.host` | `{ alias, port, user, hostKey }` or `{ alias, remove: true }` | `{ publicKey: string \| null }` |
 
@@ -289,9 +290,43 @@ as sbx, via `tool.run` with tool `fbk` (`fbk`/`fbk.exe` on PATH, or `HUDDLE_FBK_
 
 Limits, for now:
 
-- One project folder per sandbox, no name in the spec (Firebrick picks it), agent `shell` only. Extra mounts,
-  env and network rules come from the project's own `.firebrick.yml`.
-- Egress does **not** go through the Huddle firewall: Firebrick's own network policy
-  (`network.allow/deny/enforce` in `.firebrick.yml`) applies. Recreate-all is a no-op.
+- One project folder per sandbox, no name in the spec (Firebrick picks it), agent `shell` only. Extra mounts
+  and env come from the project's own `.firebrick.yml`.
+- Recreate-all is a no-op; a new gateway address is followed by reconcile (below).
+
+### fbk egress
+
+Every Firebrick sandbox Huddle creates reaches the network only through the Huddle firewall, under the
+rule scope `fbk:<name>`. Linux only: it needs a host that can route to container addresses.
+
+- **One allowed address.** Firebrick enforces a network policy per sandbox on the host. Before `fbk start`
+  Huddle reads the folder's `.firebrick.yml` (`fbk.spec`; `fbk init` when there is none) and runs
+  `fbk network allow --yes <gateway ip>` and `fbk network policy enable`, so the gateway container's address
+  (its IP on devcontainer-net, `HUDDLE_FBK_EGRESS_HOST` overrides) is the only destination. Firebrick's IP
+  rules have no port, so the host's own loopback (`host.microsandbox.internal`) is never allowed: that would
+  open every local service. Allow rules of the user's own make the create fail with a step that names them:
+  hosts are allowed in Huddle, and the file stays the user's. A network section Huddle cannot read with
+  certainty (inline maps, unknown keys) also fails the create, rather than be guessed.
+- **Listener.** Port 3129 in the gateway, not published: the host reaches the container address directly.
+  Each sandbox names itself with `Proxy-Authorization: Basic <name>:<secret>`; the gateway keeps the SHA-256
+  of the secret (`sandboxes.proxy_secret_hash`, provider `fbk`). Unknown callers get 407. No TLS interception
+  here: with its policy enforced, Firebrick's own proxy already intercepts TLS in the stream and does not
+  trust a second interceptor behind it, so rules apply per host (CONNECT), not per path.
+- **In the sandbox.** After the start, `fbk run sudo sh -c <script>` (as root, in the VM) trusts the Huddle
+  CA and sets the proxy URL with the secret in `/etc/profile.d/huddle-proxy.sh` (login shells, terminals,
+  VS Code over ssh), `/etc/environment`, apt, `git config --system` (with `http.proxyAuthMethod basic`:
+  Huddle closes the connection on its 407), npm, pip, and the `proxies` of `/etc/docker/daemon.json`, after
+  which dockerd is restarted. Not in `.firebrick.yml`'s `env`: that file is in the project (and often in
+  git), and Firebrick's own docs say not to put secrets there. So `fbk run <cmd>` without a login shell gets
+  no proxy: it has no network at all (use `fbk run bash -lc '<cmd>'`). A check (`curl -x <proxy>
+  http://huddle/` → 403, not 407 or 000) ends the create.
+- **Reconcile.** Once the host pipe answers after a gateway start, a sandbox Huddle made that is not routed
+  through the current gateway address (the container got another IP, or the sandbox is older than this) gets
+  the steps above again, with a new secret; an earlier gateway address moves to `deny`.
+- **Switching off** leaves the sandboxes locked to the gateway, which then answers them with 407: no network
+  until Firebrick is switched on again or the user edits the network section.
+- **Known exposure:** the gateway's other listeners on that address (the portal, operator token required) are
+  as reachable from a Firebrick sandbox as from a devcontainer.
+
 - `tool.run`'s `cwd` was added for this. An older host agent does not allowlist `fbk` at all (`not_allowed`,
   shown as "update the Huddle CLI"), so it can never run `fbk start` in the wrong folder.

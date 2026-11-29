@@ -5,7 +5,10 @@ import {
   fbkWorkspace,
   parseFbkLsJson,
   parseConnectHost,
+  FbkEgressEnv,
 } from '../src/environments/fbk';
+import { parseFbkNetwork, fbkEgressIdentify, pickGatewayIp, fbkProxyUrl } from '../src/environments/fbk-egress';
+import { hashProxySecret } from '../src/environments/sbx-egress';
 import { InvalidSpecError, ProviderDisabledError, ToolFailedError } from '../src/environments/types';
 import { HostPipeError } from '../src/host-pipe';
 
@@ -28,17 +31,31 @@ function fakePipe(replies: Reply[]) {
   };
 }
 
-function memStore(enabled = true): FbkStore & { ws: Record<string, string> } {
+function memStore(enabled = true) {
   const ws: Record<string, string> = {};
+  const ids: Record<string, string> = {};
   let on = enabled;
-  return {
+  let ip: string | null = null;
+  const store: FbkStore & { ws: Record<string, string>; ids: Record<string, string>; ip: () => string | null } = {
     ws,
+    ids,
+    ip: () => ip,
     enabled: () => on,
     setEnabled: (v) => { on = v; },
     workspaces: () => ({ ...ws }),
     setWorkspace: (n, p) => { if (p === null) delete ws[n]; else ws[n] = p; },
+    saveIdentity: (n, h) => { ids[n] = h; },
+    byHash: (h) => Object.keys(ids).find((n) => ids[n] === h) ?? null,
+    identified: (n) => n in ids,
+    egressIp: () => ip,
+    setEgressIp: (v) => { ip = v; },
   };
+  return store;
 }
+
+const GW = '172.20.0.2';
+const ENV: FbkEgressEnv = { gatewayIp: async () => GW, caPem: () => '-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----' };
+const prov = (pipe: any, store = memStore(), env: FbkEgressEnv = ENV) => new FbkProvider(pipe, store, env);
 
 const LS_EMPTY = { code: 0, stdout: '[]' };
 const LS_ONE = { code: 0, stdout: JSON.stringify([{ name: 'my-app', status: 'running', hostname: 'my-app.fbk' }]) };
@@ -82,7 +99,7 @@ describe('FbkProvider', () => {
   it('status: available with the version, or the reason it is not', async () => {
     const ok = new FbkProvider(fakePipe([{ code: 0, stdout: 'fbk 0.9.0\n' }]) as any, memStore());
     expect(await ok.status()).toMatchObject({ id: 'fbk', label: 'Firebrick', available: true, version: 'fbk 0.9.0', agents: ['shell'],
-      features: { names: false, maxWorkspaces: 1, firewall: false, recreate: false } });
+      features: { names: false, maxWorkspaces: 1, firewall: true, recreate: false } });
 
     const missing = new FbkProvider(fakePipe([new HostPipeError('tool_missing', 'nope')]) as any, memStore());
     expect(await missing.status()).toMatchObject({ available: false, error: 'fbk is not installed on the host' });
@@ -94,22 +111,105 @@ describe('FbkProvider', () => {
     await expect(offline.status()).rejects.toMatchObject({ code: 'host_pipe_offline' });
   });
 
-  it('create runs `fbk start --yes` in the project folder and returns the new sandbox', async () => {
-    const pipe = fakePipe([LS_EMPTY, { code: 0, stdout: 'Connect with: ssh my-app.fbk\n' }, LS_ONE]);
+  const LOCKED = { text: `name: my-app\nnetwork:\n  enforce: true\n  allow:\n  - ${GW}\n  deny: []\n` };
+  const PROBE_OK = { code: 0, stdout: '403' };
+
+  it('create locks .firebrick.yml to the gateway, starts in the folder and routes through Huddle', async () => {
+    const pipe = fakePipe([
+      { text: null } as any,                      // fbk.spec: no .firebrick.yml yet
+      { code: 0, stdout: 'Created .firebrick.yml' }, // fbk init
+      { text: 'name: my-app\ninit: true\n' } as any,  // fbk.spec: no network section
+      { code: 0 },                                  // network allow
+      { code: 0 },                                  // network policy enable
+      LS_EMPTY,
+      { code: 0, stdout: 'Connect with: ssh my-app.fbk\n' },
+      LS_ONE,
+      { code: 0 },                                  // provision
+      PROBE_OK,
+    ]);
     const store = memStore();
-    const p = new FbkProvider(pipe as any, store);
-    const r = await p.create({ agent: 'shell', workspaces: [{ path: '/home/me/my-app', readOnly: false }] });
+    const r = await prov(pipe as any, store).create({ agent: 'shell', workspaces: [{ path: '/home/me/my-app', readOnly: false }] });
     expect(r).toMatchObject({ name: 'my-app', ok: true });
-    expect(pipe.calls[1].args).toEqual({ tool: 'fbk', args: ['start', '--yes'], timeoutMs: 15 * 60_000, cwd: '/home/me/my-app' });
+    const runs = pipe.calls.filter((c) => c.op === 'tool.run').map((c) => c.args.args.slice(0, 4));
+    expect(runs).toEqual([
+      ['init'],
+      ['network', 'allow', '--yes', GW],
+      ['network', 'policy', 'enable'],
+      ['ls', '--format', 'json'],
+      ['start', '--yes'],
+      ['ls', '--format', 'json'],
+      ['run', 'sudo', 'sh', '-c'],
+      ['run', 'sh', '-c', expect.any(String)],
+    ]);
+    expect(pipe.calls.filter((c) => c.op === 'tool.run' && c.args.args[0] !== 'ls').every((c) => c.args.cwd === '/home/me/my-app')).toBe(true);
     expect(store.ws['my-app']).toBe('/home/me/my-app');
-    expect(r.steps[0].command).toBe('(in /home/me/my-app) fbk start --yes');
+    expect(store.ip()).toBe(GW);
+    // The secret reaches the sandbox, but its hash is what the gateway keeps, and no step shows it.
+    const provArgs = pipe.calls.find((c) => c.args?.args?.[1] === 'sudo')!.args.args;
+    const url = provArgs[6] as string;
+    const secret = /^http:\/\/my-app:([^@]+)@172\.20\.0\.2:3129$/.exec(url)![1];
+    expect(store.ids['my-app']).toBe(hashProxySecret(secret));
+    expect(provArgs[7]).toContain('BEGIN CERTIFICATE');
+    expect(JSON.stringify(r.steps)).not.toContain(secret);
+    expect(r.steps.find((x) => x.label === 'Route traffic through Huddle')!.command).toContain('my-app:***@172.20.0.2:3129');
+  });
+
+  it('leaves a .firebrick.yml that is already locked to the gateway alone', async () => {
+    const pipe = fakePipe([LOCKED as any, LS_EMPTY, { code: 0 }, LS_ONE, { code: 0 }, PROBE_OK]);
+    const r = await prov(pipe as any).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(true);
+    expect(pipe.calls.some((c) => c.args?.args?.[0] === 'network')).toBe(false);
+  });
+
+  it("refuses allow rules of the user's own: Huddle is the firewall", async () => {
+    const pipe = fakePipe([{ text: 'network:\n  enforce: true\n  allow: [github.com, "*.npmjs.org"]\n' } as any]);
+    const r = await prov(pipe as any).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(false);
+    expect(r.steps[0]).toMatchObject({ label: 'Check network rules', code: 1 });
+    expect(r.steps[0].stderr).toMatch(/allows github\.com, \*\.npmjs\.org/);
+    expect(pipe.calls.some((c) => c.args?.args?.[0] === 'start')).toBe(false);
+  });
+
+  it('moves the address of an earlier gateway to deny', async () => {
+    const store = memStore();
+    store.setEgressIp('172.20.0.9');
+    const pipe = fakePipe([{ text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any, { code: 0 }, { code: 0 }, LS_EMPTY, { code: 0 }, LS_ONE, { code: 0 }, PROBE_OK]);
+    const r = await prov(pipe as any, store).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(true);
+    expect(pipe.calls.slice(1, 3).map((c) => c.args.args)).toEqual([['network', 'deny', '--yes', '172.20.0.9'], ['network', 'allow', '--yes', GW]]);
+  });
+
+  it('fails when the sandbox does not reach the Huddle proxy', async () => {
+    const pipe = fakePipe([LOCKED as any, LS_EMPTY, { code: 0 }, LS_ONE, { code: 0 }, { code: 0, stdout: '407' }]);
+    const r = await prov(pipe as any).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(false);
+    expect(r.steps[r.steps.length - 1]).toMatchObject({ label: 'Check the route', code: 1 });
+    expect(r.steps[r.steps.length - 1].stderr).toMatch(/did not reach the Huddle proxy at 172\.20\.0\.2 \(HTTP 407\)/);
+  });
+
+  it('refuses when the gateway address is unknown', async () => {
+    const r = await prov(fakePipe([]) as any, memStore(), { gatewayIp: async () => null, caPem: () => '' })
+      .create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(false);
+    expect(r.steps[0].label).toBe('Find the Huddle gateway');
   });
 
   it('create reports a failing fbk start as a failed step', async () => {
-    const pipe = fakePipe([LS_EMPTY, { code: 1, stderr: 'mounts not approved' }]);
-    const r = await new FbkProvider(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    const pipe = fakePipe([LOCKED as any, LS_EMPTY, { code: 1, stderr: 'mounts not approved' }]);
+    const r = await prov(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
     expect(r.ok).toBe(false);
     expect(r.steps[0]).toMatchObject({ code: 1, stderr: 'mounts not approved' });
+  });
+
+  it('reconcile re-routes sandboxes after the gateway got another address', async () => {
+    const store = memStore();
+    store.setWorkspace('my-app', '/w');
+    store.saveIdentity('my-app', 'old');
+    store.setEgressIp('172.20.0.9');
+    const pipe = fakePipe([LS_ONE, { text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any, { code: 0 }, { code: 0 }, { code: 0 }, PROBE_OK]);
+    expect(await prov(pipe as any, store).reconcile()).toBe(true);
+    expect(store.ip()).toBe(GW);
+    expect(store.ids['my-app']).not.toBe('old');
   });
 
   describe('a project folder that is a link into ~/.huddle', () => {
@@ -119,7 +219,7 @@ describe('FbkProvider', () => {
 
     it('is refused before fbk start runs', async () => {
       const pipe = fakePipe([{ paths: ['/home/me/.huddle', '/home/me/.huddle/pipe'] } as any]);
-      const r = await new FbkProvider(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/home/me/sneaky', readOnly: false }] });
+      const r = await prov(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/home/me/sneaky', readOnly: false }] });
       expect(r.ok).toBe(false);
       expect(r.steps[0]).toMatchObject({ label: 'Check the folder', code: 1 });
       expect(r.steps[0].stderr).toMatch(/leads to \/home\/me\/\.huddle\/pipe/);
@@ -128,14 +228,14 @@ describe('FbkProvider', () => {
 
     it('is not created when the host agent cannot resolve it', async () => {
       const pipe = fakePipe([new HostPipeError('unknown_op', 'old agent')]);
-      await expect(new FbkProvider(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/home/me/app', readOnly: false }] }))
+      await expect(prov(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/home/me/app', readOnly: false }] }))
         .rejects.toMatchObject({ code: 'unknown_op' });
       expect(pipe.calls.some((c) => c.args?.args?.[0] === 'start')).toBe(false);
     });
   });
 
   it('refuses everything while switched off', async () => {
-    const p = new FbkProvider(fakePipe([]) as any, memStore(false));
+    const p = prov(fakePipe([]) as any, memStore(false));
     await expect(p.list()).rejects.toThrow(ProviderDisabledError);
     await expect(p.create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] })).rejects.toThrow(ProviderDisabledError);
     await expect(p.remove('my-app', { force: false })).rejects.toThrow(ProviderDisabledError);
@@ -145,7 +245,7 @@ describe('FbkProvider', () => {
     const pipe = fakePipe([{ code: 0 }, { code: 0 }]);
     const store = memStore();
     store.ws['my-app'] = '/w';
-    const p = new FbkProvider(pipe as any, store);
+    const p = prov(pipe as any, store);
     await p.remove('my-app', { force: true });
     await p.remove('my-app', { force: false });
     expect(pipe.calls.map((c) => c.args.args)).toEqual([['rm', '--force', 'my-app'], ['rm', 'my-app']]);
@@ -172,10 +272,57 @@ describe('FbkProvider', () => {
 
   it('switching on and off only flips the setting', async () => {
     const store = memStore(false);
-    const p = new FbkProvider(fakePipe([]) as any, store);
+    const p = prov(fakePipe([]) as any, store);
     expect(await p.setEnabled(true)).toEqual([]);
     expect(p.isEnabled()).toBe(true);
     await p.setEnabled(false);
     expect(p.isEnabled()).toBe(false);
+  });
+});
+
+describe('parseFbkNetwork', () => {
+  it('reads what fbk writes and flow lists', () => {
+    expect(parseFbkNetwork('name: x\nnetwork:\n  enforce: true\n  allow:\n  - 172.20.0.2\n  deny: []\nports: []\n'))
+      .toEqual({ enabled: true, enforce: true, allow: ['172.20.0.2'], deny: [] });
+    expect(parseFbkNetwork('network:\n  enabled: false # offline\n  allow: ["a.com", \'*.b.org\']\n'))
+      .toEqual({ enabled: false, enforce: false, allow: ['a.com', '*.b.org'], deny: [] });
+    expect(parseFbkNetwork('name: x\n')).toEqual({ enabled: true, enforce: false, allow: [], deny: [] });
+  });
+
+  it('gives up on what it cannot read with certainty', () => {
+    expect(parseFbkNetwork('network: { enforce: true }\n')).toBeNull();
+    expect(parseFbkNetwork('network:\n  enforce: maybe\n')).toBeNull();
+    expect(parseFbkNetwork('network:\n  allow: *anchor\n')).toBeNull();
+    expect(parseFbkNetwork('network:\n  presets:\n  - node\n')).toBeNull();
+  });
+});
+
+describe('fbk egress identity', () => {
+  const hdr = (user: string, pass: string) => ({ headers: { 'proxy-authorization': 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') } });
+  const ids: Record<string, string> = { 'my-app': hashProxySecret('s3cret') };
+  const store = (on = true) => ({ enabled: () => on, byHash: (h: string) => Object.keys(ids).find((n) => ids[n] === h) ?? null });
+
+  it('names a sandbox by its secret', () => {
+    expect(fbkEgressIdentify(store())(hdr('my-app', 's3cret'))).toBe('fbk:my-app');
+  });
+  it('refuses a wrong secret, another name, no header, or Firebrick switched off', () => {
+    expect(fbkEgressIdentify(store())(hdr('my-app', 'nope'))).toBeNull();
+    expect(fbkEgressIdentify(store())(hdr('other', 's3cret'))).toBeNull();
+    expect(fbkEgressIdentify(store())({ headers: {} })).toBeNull();
+    expect(fbkEgressIdentify(store(false))(hdr('my-app', 's3cret'))).toBeNull();
+  });
+  it('builds the proxy URL the sandbox gets', () => {
+    expect(fbkProxyUrl('my-app', 'abc', '172.20.0.2')).toBe('http://my-app:abc@172.20.0.2:3129');
+  });
+});
+
+describe('pickGatewayIp', () => {
+  const inspect = { NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.2' }, 'devcontainer-net': { IPAddress: '172.20.0.2' } } } };
+  it('prefers devcontainer-net, then bridge, and takes an override', () => {
+    expect(pickGatewayIp(inspect, {})).toBe('172.20.0.2');
+    expect(pickGatewayIp({ NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.2' } } } }, {})).toBe('172.17.0.2');
+    expect(pickGatewayIp(inspect, { HUDDLE_FBK_EGRESS_HOST: '10.0.0.5' })).toBe('10.0.0.5');
+    expect(pickGatewayIp(inspect, { HUDDLE_FBK_EGRESS_HOST: 'not-an-ip' })).toBeNull();
+    expect(pickGatewayIp({}, {})).toBeNull();
   });
 });

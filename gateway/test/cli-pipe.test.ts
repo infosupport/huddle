@@ -77,6 +77,8 @@ describe('host pipe serve loop', () => {
   let bin: string;
   let handle: ServeHandle;
   const savedBin = process.env.HUDDLE_SBX_BIN;
+  // Only the fake sbx counts: an fbk installed on the machine running the tests must not show up.
+  const savedFbk = process.env.HUDDLE_FBK_BIN;
 
   beforeAll(() => {
     dir = tmpDir('huddle-pipe-');
@@ -106,6 +108,7 @@ describe('host pipe serve loop', () => {
       { mode: 0o755 },
     );
     process.env.HUDDLE_SBX_BIN = bin;
+    process.env.HUDDLE_FBK_BIN = path.join(dir, 'no-such-fbk');
 
     // Leftovers from an earlier run: two hours old ones go, a fresh one stays.
     const old = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
@@ -124,6 +127,8 @@ describe('host pipe serve loop', () => {
     await handle.stop();
     if (savedBin === undefined) delete process.env.HUDDLE_SBX_BIN;
     else process.env.HUDDLE_SBX_BIN = savedBin;
+    if (savedFbk === undefined) delete process.env.HUDDLE_FBK_BIN;
+    else process.env.HUDDLE_FBK_BIN = savedFbk;
   });
 
   it('cleans up stale request/reply files on start and leaves the rest', () => {

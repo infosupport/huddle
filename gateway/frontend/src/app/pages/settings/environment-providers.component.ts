@@ -162,10 +162,14 @@ export class EnvironmentProvidersComponent {
   toggleProvider(p: ProviderStatus): void {
     const on = !p.enabled;
     if (on && p.unavailableReason) return;
-    const question = !this.feat(p).firewall
+    const question = !this.feat(p).recreate
       ? `Switch ${p.label} ${on ? 'on' : 'off'} in Huddle?\n\n` +
-        (on ? `Huddle lists and creates ${p.label} sandboxes. Their network rules stay ${p.label}'s own; nothing is recreated.`
-            : `Huddle no longer lists or creates ${p.label} sandboxes. Running sandboxes are left alone.`)
+        (on ? (this.feat(p).firewall
+                ? `Huddle lists and creates ${p.label} sandboxes, with their traffic through the Huddle firewall. Existing sandboxes are left alone.`
+                : `Huddle lists and creates ${p.label} sandboxes. Their network rules stay ${p.label}'s own; nothing is recreated.`)
+            : (this.feat(p).firewall
+                ? `Huddle no longer lists or creates ${p.label} sandboxes. The ones it made stay locked to the Huddle gateway, which then refuses them: they have no network until you switch ${p.label} on again or change their network rules yourself.`
+                : `Huddle no longer lists or creates ${p.label} sandboxes. Running sandboxes are left alone.`))
       : on
       ? `Switch ${p.label} on in Huddle?\n\n` +
         `All sandbox network traffic will go through the Huddle firewall. To do that, EVERY sandbox on this machine ` +
