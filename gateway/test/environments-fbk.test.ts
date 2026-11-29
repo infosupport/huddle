@@ -249,6 +249,19 @@ describe('FbkProvider', () => {
     expect(store.identified('my-app')).toBe(false);
   });
 
+  it('runs reconcile again when asked while a run was busy', async () => {
+    const store = memStore();
+    const p = prov(fakePipe([]) as any, store);
+    let runs = 0;
+    let release!: () => void;
+    (p as any).reconcile = () => { runs++; return runs === 1 ? new Promise<boolean>((r) => { release = () => r(true); }) : Promise.resolve(true); };
+    p.startReconcileLoop(10);
+    p.startReconcileLoop(10); // e.g. switched off and on during the first run
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+  });
+
   it('refuses when the gateway address is unknown', async () => {
     const r = await prov(fakePipe([]) as any, memStore(), { gatewayIp: async () => null, caPem: () => '' })
       .create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });

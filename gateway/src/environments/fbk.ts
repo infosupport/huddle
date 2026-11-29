@@ -472,19 +472,24 @@ export class FbkProvider implements EnvironmentProvider {
 
   private reconcileTimer: NodeJS.Timeout | null = null;
   private reconcileRunning = false;
+  private reconcileAgain = false;
 
   /**
    * Runs reconcile until it is done, every 30 s, while Firebrick is on. Started
    * at gateway start and when Firebrick is switched on; one loop at a time.
    */
   startReconcileLoop(retryMs = 30_000): void {
-    if (this.reconcileRunning) return;
+    // A request while a run is busy (Firebrick switched off and on during it) is
+    // kept: that run may have skipped sandboxes because Firebrick was off.
+    if (this.reconcileRunning) { this.reconcileAgain = true; return; }
     if (this.reconcileTimer) { clearTimeout(this.reconcileTimer); this.reconcileTimer = null; }
     this.reconcileRunning = true;
     this.reconcile()
       .catch((err) => { console.error('[fbk] reconcile failed:', err?.message ?? err); return false; })
       .then((done) => {
         this.reconcileRunning = false;
+        if (this.reconcileAgain && this.isEnabled()) { this.reconcileAgain = false; this.startReconcileLoop(retryMs); return; }
+        this.reconcileAgain = false;
         if (!done && this.isEnabled()) {
           this.reconcileTimer = setTimeout(() => { this.reconcileTimer = null; this.startReconcileLoop(retryMs); }, retryMs);
           this.reconcileTimer.unref?.();
@@ -496,7 +501,9 @@ export class FbkProvider implements EnvironmentProvider {
   // sandboxes stay locked to the gateway, which then answers them with 407: switch
   // Huddle on again, or edit network in .firebrick.yml yourself.
   async setEnabled(enabled: boolean): Promise<SandboxStep[]> {
-    this.store.setEnabled(enabled);
+    // In the queue: a sandbox being repaired is finished first, and no later one
+    // is started once Firebrick is off.
+    await this.exclusive(async () => this.store.setEnabled(enabled));
     // Back on: sandboxes may point at an address the gateway no longer has.
     if (enabled) this.startReconcileLoop();
     else if (this.reconcileTimer) { clearTimeout(this.reconcileTimer); this.reconcileTimer = null; }
