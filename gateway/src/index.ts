@@ -52,9 +52,11 @@ createProxyServer(SBX_PROXY_PORT, {
 // Firebrick's own proxy already intercepts TLS in the stream and would not trust
 // a second one behind it, so rules apply per host (CONNECT), not per path.
 createProxyServer(FBK_PROXY_PORT, { identify: fbkEgressIdentify(dbFbkStore), intercept: false });
+// Retried every 30 s until every sandbox follows the gateway (a failure is never
+// taken as done: a sandbox locked to an old address has no network).
 function reconcileFbk(): void {
   fbkProvider.reconcile()
-    .catch((err) => { console.error('[fbk] reconcile failed:', err?.message ?? err); return true; })
+    .catch((err) => { console.error('[fbk] reconcile failed:', err?.message ?? err); return false; })
     .then((done) => { if (!done) setTimeout(reconcileFbk, SBX_RECONCILE_RETRY_MS).unref(); });
 }
 // Sandboxes whose secret the gateway lost (it stopped mid-create) are recreated

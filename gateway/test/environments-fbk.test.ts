@@ -45,6 +45,7 @@ function memStore(enabled = true) {
     workspaces: () => ({ ...ws }),
     setWorkspace: (n, p) => { if (p === null) delete ws[n]; else ws[n] = p; },
     saveIdentity: (n, h) => { ids[n] = h; },
+    forgetIdentity: (n) => { delete ids[n]; },
     byHash: (h) => Object.keys(ids).find((n) => ids[n] === h) ?? null,
     identified: (n) => n in ids,
     egressIp: () => ip,
@@ -187,6 +188,38 @@ describe('FbkProvider', () => {
     expect(r.steps[r.steps.length - 1].stderr).toMatch(/did not reach the Huddle proxy at 172\.20\.0\.2 \(HTTP 407\)/);
   });
 
+  it('forgets the identity when provisioning fails, so reconcile tries again', async () => {
+    const store = memStore();
+    const pipe = fakePipe([LOCKED as any, LS_EMPTY, { code: 0 }, LS_ONE, { code: 1, stderr: 'sudo: no' }]);
+    const r = await prov(pipe as any, store).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(false);
+    expect(store.identified('my-app')).toBe(false);
+    expect(store.ws['my-app']).toBe('/w');
+  });
+
+  it('reconcile moves every sandbox, not only the first, and keeps the old baseline until all are done', async () => {
+    const store = memStore();
+    store.setWorkspace('a', '/a'); store.saveIdentity('a', 'old-a');
+    store.setWorkspace('b', '/b'); store.saveIdentity('b', 'old-b');
+    store.setEgressIp('172.20.0.9');
+    const OLD = { text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any;
+    const LS_AB = { code: 0, stdout: JSON.stringify([{ name: 'a', status: 'running' }, { name: 'b', status: 'running' }]) };
+    const pipe = fakePipe([LS_AB, OLD, { code: 0 }, { code: 0 }, { code: 0 }, PROBE_OK, OLD, { code: 0 }, { code: 0 }, { code: 0 }, PROBE_OK]);
+    expect(await prov(pipe as any, store).reconcile()).toBe(true);
+    expect(store.ids.a).not.toBe('old-a');
+    expect(store.ids.b).not.toBe('old-b');
+    expect(store.ip()).toBe(GW);
+  });
+
+  it('reconcile reports not done (retry) when a sandbox cannot be moved', async () => {
+    const store = memStore();
+    store.setWorkspace('my-app', '/w'); store.saveIdentity('my-app', 'old');
+    store.setEgressIp('172.20.0.9');
+    const pipe = fakePipe([LS_ONE, { text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any, { code: 1, stderr: 'busy' }]);
+    expect(await prov(pipe as any, store).reconcile()).toBe(false);
+    expect(store.ip()).toBe('172.20.0.9');
+  });
+
   it('refuses when the gateway address is unknown', async () => {
     const r = await prov(fakePipe([]) as any, memStore(), { gatewayIp: async () => null, caPem: () => '' })
       .create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
@@ -304,6 +337,9 @@ describe('fbk egress identity', () => {
 
   it('names a sandbox by its secret', () => {
     expect(fbkEgressIdentify(store())(hdr('my-app', 's3cret'))).toBe('fbk:my-app');
+  });
+  it('treats a malformed user name as unknown instead of throwing', () => {
+    expect(fbkEgressIdentify(store())(hdr('%E0%A4%A', 's3cret'))).toBeNull();
   });
   it('refuses a wrong secret, another name, no header, or Firebrick switched off', () => {
     expect(fbkEgressIdentify(store())(hdr('my-app', 'nope'))).toBeNull();

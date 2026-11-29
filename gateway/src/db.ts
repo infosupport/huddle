@@ -719,6 +719,11 @@ export function sandboxSpecJson(provider: string, name: string): string | null {
 }
 
 /** Revokes every proxy secret of a provider (the records themselves stay). */
+/** Forgets one sandbox's proxy identity (it stays recorded as Huddle's). */
+export function clearSandboxIdentity(provider: string, name: string): void {
+  db.prepare('UPDATE sandboxes SET proxy_secret_hash = NULL WHERE provider = ? AND name = ?').run(provider, name);
+}
+
 export function clearSandboxIdentities(provider: string): void {
   db.prepare('UPDATE sandboxes SET proxy_secret_hash = NULL WHERE provider = ?').run(provider);
 }

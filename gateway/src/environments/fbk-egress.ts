@@ -196,7 +196,14 @@ export function fbkEgressIdentify(store: FbkIdentityStore) {
     const cred = parseProxyAuthorization(req.headers['proxy-authorization']);
     if (!cred || !cred.pass) return null;
     const name = store.byHash(hashProxySecret(cred.pass));
-    return name && sameSecret(name, decodeURIComponent(cred.user)) ? `fbk:${name}` : null;
+    if (!name) return null;
+    let user: string;
+    try {
+      user = decodeURIComponent(cred.user);
+    } catch {
+      return null; // malformed percent-encoding: an unknown caller, not a crash
+    }
+    return sameSecret(name, user) ? `fbk:${name}` : null;
   };
 }
 
