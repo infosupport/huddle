@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { toolRun, resolveTool } from '../src/pipe/tools';
+import { toolRun, resolveTool, checkToolCwd } from '../src/pipe/tools';
 
 // tool.run's optional cwd exists for Firebrick (`fbk start` picks the sandbox
 // from the folder it runs in). /bin/pwd stands in for fbk.
@@ -43,4 +43,21 @@ describe.runIf(isPosix)('tool.run cwd', () => {
     process.env.HUDDLE_FBK_BIN = '/bin/pwd';
     await expect(toolRun({ tool: 'fbk', args: [], cwd: '/bin/pwd' })).rejects.toMatchObject({ code: 'bad_request' });
   });
+
+  it("refuses Huddle's own folder, also through a link", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'huddle-home-')));
+    try {
+      const home = path.join(root, '.huddle');
+      fs.mkdirSync(path.join(home, 'pipe'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'project'));
+      fs.symlinkSync(home, path.join(root, 'project', 'sneaky'));
+      expect(() => checkToolCwd(home, home)).toThrow(/Huddle's own folder/);
+      expect(() => checkToolCwd(path.join(home, 'pipe'), home)).toThrow(/Huddle's own folder/);
+      expect(() => checkToolCwd(path.join(root, 'project', 'sneaky'), home)).toThrow(/Huddle's own folder/);
+      expect(checkToolCwd(path.join(root, 'project'), home)).toBe(path.join(root, 'project'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
+

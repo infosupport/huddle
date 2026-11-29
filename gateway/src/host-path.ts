@@ -96,13 +96,16 @@ export async function resolvedHuddleHomeError(
   mounts: { path: string; readOnly: boolean }[],
   pipe: Pick<HostPipe, 'call'> = hostPipe,
   home: string | null = hostHuddleHome(),
+  // strict: no answer from the host agent refuses too (for a caller that runs
+  // on the host anyway, like Firebrick, so there is no reason to go without).
+  strict = false,
 ): Promise<string | null> {
   if (!home || !mounts.length) return null;
   let resolved: unknown;
   try {
     ({ paths: resolved } = await pipe.call<{ paths: unknown }>('fs.resolve', { paths: [home, ...mounts.map((m) => m.path)] }, { timeoutMs: 10_000 }));
   } catch (err) {
-    if (err instanceof HostPipeError && (err.code === 'host_pipe_offline' || err.code === 'unknown_op')) return null;
+    if (!strict && err instanceof HostPipeError && (err.code === 'host_pipe_offline' || err.code === 'unknown_op')) return null;
     throw err;
   }
   if (!Array.isArray(resolved) || resolved.length !== mounts.length + 1) throw new HostPipeError('internal', 'unexpected fs.resolve reply');

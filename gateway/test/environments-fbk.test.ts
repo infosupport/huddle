@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   FbkProvider,
   FbkStore,
@@ -35,7 +35,7 @@ function memStore(enabled = true): FbkStore & { ws: Record<string, string> } {
     ws,
     enabled: () => on,
     setEnabled: (v) => { on = v; },
-    workspace: (n) => ws[n] ?? null,
+    workspaces: () => ({ ...ws }),
     setWorkspace: (n, p) => { if (p === null) delete ws[n]; else ws[n] = p; },
   };
 }
@@ -110,6 +110,28 @@ describe('FbkProvider', () => {
     const r = await new FbkProvider(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
     expect(r.ok).toBe(false);
     expect(r.steps[0]).toMatchObject({ code: 1, stderr: 'mounts not approved' });
+  });
+
+  describe('a project folder that is a link into ~/.huddle', () => {
+    let before: string | undefined;
+    beforeEach(() => { before = process.env.HUDDLE_HOST_HOME_DIR; process.env.HUDDLE_HOST_HOME_DIR = '/home/me/.huddle'; });
+    afterEach(() => { if (before === undefined) delete process.env.HUDDLE_HOST_HOME_DIR; else process.env.HUDDLE_HOST_HOME_DIR = before; });
+
+    it('is refused before fbk start runs', async () => {
+      const pipe = fakePipe([{ paths: ['/home/me/.huddle', '/home/me/.huddle/pipe'] } as any]);
+      const r = await new FbkProvider(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/home/me/sneaky', readOnly: false }] });
+      expect(r.ok).toBe(false);
+      expect(r.steps[0]).toMatchObject({ label: 'Check the folder', code: 1 });
+      expect(r.steps[0].stderr).toMatch(/leads to \/home\/me\/\.huddle\/pipe/);
+      expect(pipe.calls.map((c) => c.op)).toEqual(['fs.resolve']);
+    });
+
+    it('is not created when the host agent cannot resolve it', async () => {
+      const pipe = fakePipe([new HostPipeError('unknown_op', 'old agent')]);
+      await expect(new FbkProvider(pipe as any, memStore()).create({ agent: 'shell', workspaces: [{ path: '/home/me/app', readOnly: false }] }))
+        .rejects.toMatchObject({ code: 'unknown_op' });
+      expect(pipe.calls.some((c) => c.args?.args?.[0] === 'start')).toBe(false);
+    });
   });
 
   it('refuses everything while switched off', async () => {

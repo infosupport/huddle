@@ -11,6 +11,7 @@ import path from 'path';
 import { spawn, type ChildProcessByStdio } from 'child_process';
 import type { Readable } from 'stream';
 import { DEFAULT_TOOL_TIMEOUT_MS, MAX_OUTPUT_BYTES, MAX_TOOL_TIMEOUT_MS, PipeError } from './protocol';
+import { CONFIG_DIR } from '../config';
 
 export interface ToolSpec {
   /** File names to look for on PATH, in order. */
@@ -179,6 +180,41 @@ export function execTool(
 }
 
 /** The `tool.run` op. */
+/** `child` is `parent` or inside it (case-insensitive on Windows). */
+function isInside(child: string, parent: string): boolean {
+  const norm = (s: string) => {
+    const n = path.resolve(s);
+    return process.platform === 'win32' ? n.toLowerCase() : n;
+  };
+  const c = norm(child);
+  const p = norm(parent);
+  return c === p || c.startsWith(p.endsWith(path.sep) ? p : p + path.sep);
+}
+
+/**
+ * The folder a tool may run in: an existing directory, with links followed,
+ * that is not ~/.huddle or inside it (the pipe, the operator token, the CA
+ * key live there). The gateway checks this too; this is the host's own say.
+ */
+export function checkToolCwd(cwd: unknown, huddleHome: string = CONFIG_DIR): string {
+  if (typeof cwd !== 'string' || !cwd || cwd.includes('\0') || !path.isAbsolute(cwd)) {
+    throw new PipeError('bad_request', 'cwd must be an absolute path');
+  }
+  let real: string;
+  try {
+    real = fs.realpathSync(cwd);
+    if (!fs.statSync(real).isDirectory()) throw new Error('not a directory');
+  } catch {
+    throw new PipeError('bad_request', `cwd is not a directory on the host: ${cwd}`);
+  }
+  let home = huddleHome;
+  try { home = fs.realpathSync(huddleHome); } catch { /* not there yet: compare by name */ }
+  if (isInside(real, home) || isInside(real, huddleHome)) {
+    throw new PipeError('bad_request', `cwd must not be Huddle's own folder or inside it: ${cwd}`);
+  }
+  return real;
+}
+
 export async function toolRun(args: Record<string, unknown>): Promise<ToolRunResult> {
   const { tool, args: argv, timeoutMs, cwd } = args;
   if (typeof tool !== 'string' || !tool) throw new PipeError('bad_request', 'tool must be a non-empty string');
@@ -191,23 +227,15 @@ export async function toolRun(args: Record<string, unknown>): Promise<ToolRunRes
   }
 
   // Optional working directory: Firebrick derives the sandbox from the folder it
-  // runs in. Only an absolute path to an existing directory; the gateway has
-  // already held it to the mount rules (no ~/.huddle and the like).
-  if (cwd !== undefined) {
-    if (typeof cwd !== 'string' || !cwd || cwd.includes('\0') || !path.isAbsolute(cwd)) {
-      throw new PipeError('bad_request', 'cwd must be an absolute path');
-    }
-    let isDir = false;
-    try { isDir = fs.statSync(cwd).isDirectory(); } catch { isDir = false; }
-    if (!isDir) throw new PipeError('bad_request', `cwd is not a directory on the host: ${cwd}`);
-  }
+  // runs in. Run in the resolved folder, so a link cannot change between check and use.
+  const runIn = cwd === undefined ? undefined : checkToolCwd(cwd);
 
   const resolved = resolveTool(tool);
   if ('error' in resolved) throw resolved.error;
 
   const timeout = Math.min(Math.round((timeoutMs as number | undefined) ?? DEFAULT_TOOL_TIMEOUT_MS), MAX_TOOL_TIMEOUT_MS);
   try {
-    return await execTool(resolved.path, argv as string[], timeout, MAX_OUTPUT_BYTES, cwd as string | undefined);
+    return await execTool(resolved.path, argv as string[], timeout, MAX_OUTPUT_BYTES, runIn);
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
     if (e.code === 'ENOENT') throw new PipeError('tool_missing', `${tool} disappeared from ${resolved.path}`);

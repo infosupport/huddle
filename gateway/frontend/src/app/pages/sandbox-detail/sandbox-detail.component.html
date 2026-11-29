@@ -18,7 +18,9 @@
           <span class="cd-badge cd-badge--warn">{{ s.status || 'Stopped' }}</span>
         }
       }
-      <span class="cd-badge cd-badge--lock"><app-icon name="shield-check" [size]="11" /> Through Huddle</span>
+      @if (firewall()) {
+        <span class="cd-badge cd-badge--lock"><app-icon name="shield-check" [size]="11" /> Through Huddle</span>
+      }
     </div>
   </div>
   <div class="cd-head__actions">

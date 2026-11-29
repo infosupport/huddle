@@ -13,7 +13,7 @@
 // Firebrick sandbox through its own firewall yet; see docs/host-pipe.md.
 
 import { hostPipe, HostPipe } from '../host-pipe';
-import { normalizeHostPath, hostPathError, hostPathLeaf, huddleHomeMountError } from '../host-path';
+import { normalizeHostPath, hostPathError, hostPathLeaf, huddleHomeMountError, resolvedHuddleHomeError } from '../host-path';
 import { getSetting, setSetting } from '../db';
 import {
   EnvironmentProvider,
@@ -46,8 +46,8 @@ type PipeCall = Pick<HostPipe, 'call'>;
 export interface FbkStore {
   enabled(): boolean;
   setEnabled(on: boolean): void;
-  /** The workspace a sandbox was created for, so the IDE opens the right folder. */
-  workspace(name: string): string | null;
+  /** Sandbox name → the workspace it was created for, so the IDE opens the right folder. */
+  workspaces(): Record<string, string>;
   setWorkspace(name: string, path: string | null): void;
 }
 
@@ -66,7 +66,7 @@ function readWorkspaces(): Record<string, string> {
 export const dbFbkStore: FbkStore = {
   enabled: () => getSetting(ENABLED_KEY) === '1',
   setEnabled: (on) => setSetting(ENABLED_KEY, on ? '1' : '0'),
-  workspace: (name) => readWorkspaces()[name] ?? null,
+  workspaces: () => readWorkspaces(),
   setWorkspace(name, path) {
     const all = readWorkspaces();
     if (path === null) delete all[name];
@@ -192,8 +192,9 @@ export class FbkProvider implements EnvironmentProvider {
     if (r.code !== 0) throw failure(r, 'fbk ls failed');
     const parsed = parseFbkLsJson(r.stdout);
     if (!parsed) throw new ToolFailedError('fbk ls did not return JSON (Firebrick too old?)', 1);
+    const workspaces = this.store.workspaces();
     return parsed.map((s) => {
-      const ws = this.store.workspace(s.name);
+      const ws = Object.prototype.hasOwnProperty.call(workspaces, s.name) ? workspaces[s.name] : undefined;
       return ws ? { ...s, workspaces: [ws] } : s;
     });
   }
@@ -210,6 +211,13 @@ export class FbkProvider implements EnvironmentProvider {
     let name = '';
     const ok = await this.exclusive(async () => {
       if (!this.isEnabled()) throw new ProviderDisabledError('Firebrick was switched off in Huddle');
+      // fbkWorkspace checked the folder by name; a link into ~/.huddle passes that.
+      // fbk runs on the host, so its agent is there to resolve it: no answer, no create.
+      const linkProblem = await resolvedHuddleHomeError([{ path: workspace, readOnly: false }], this.pipe, undefined, true);
+      if (linkProblem) {
+        steps.push({ label: 'Check the folder', command: '', code: 1, stdout: '', stderr: `workspace path ${linkProblem}` });
+        return false;
+      }
       const before = new Set((await this.listAll()).map((s) => s.name));
       // --yes: the user asked for this sandbox in the portal; Firebrick would
       // otherwise wait on a terminal prompt to approve the folder's settings.
@@ -251,7 +259,7 @@ export class FbkProvider implements EnvironmentProvider {
     const info = (await this.listAll()).find((s) => s.name === name);
     if (!info) throw new InvalidSpecError(`no sandbox named ${name}`);
     if (!info.hostname) throw new ToolFailedError('fbk ls gave no ssh host name for this sandbox', 1);
-    const ws = this.store.workspace(name);
+    const ws = this.store.workspaces()[name] ?? null;
     // Firebrick mounts the project folder at /workspaces/<leaf>.
     const folder = ws ? `/workspaces/${hostPathLeaf(ws)}` : undefined;
     return { link: buildIdeLink(ide, info.hostname, folder), sshHost: info.hostname };
