@@ -35,11 +35,13 @@ function memStore(enabled = true) {
   const ws: Record<string, string> = {};
   const ids: Record<string, string> = {};
   let on = enabled;
-  let ip: string | null = null;
-  const store: FbkStore & { ws: Record<string, string>; ids: Record<string, string>; ip: () => string | null } = {
+  const ips: string[] = [];
+  const routed: Record<string, string> = {};
+  const store: FbkStore & { ws: Record<string, string>; ids: Record<string, string>; ips: string[]; routed: Record<string, string> } = {
     ws,
     ids,
-    ip: () => ip,
+    ips,
+    routed,
     enabled: () => on,
     setEnabled: (v) => { on = v; },
     workspaces: () => ({ ...ws }),
@@ -48,8 +50,10 @@ function memStore(enabled = true) {
     forgetIdentity: (n) => { delete ids[n]; },
     byHash: (h) => Object.keys(ids).find((n) => ids[n] === h) ?? null,
     identified: (n) => n in ids,
-    egressIp: () => ip,
-    setEgressIp: (v) => { ip = v; },
+    egressIps: () => [...ips],
+    addEgressIp: (v) => { if (!ips.includes(v)) ips.push(v); },
+    routedTo: (n) => routed[n] ?? null,
+    setRoutedTo: (n, v) => { if (v === null) delete routed[n]; else routed[n] = v; },
   };
   return store;
 }
@@ -144,7 +148,8 @@ describe('FbkProvider', () => {
     ]);
     expect(pipe.calls.filter((c) => c.op === 'tool.run' && c.args.args[0] !== 'ls').every((c) => c.args.cwd === '/home/me/my-app')).toBe(true);
     expect(store.ws['my-app']).toBe('/home/me/my-app');
-    expect(store.ip()).toBe(GW);
+    expect(store.ips).toEqual([GW]);
+    expect(store.routed['my-app']).toBe(GW);
     // The secret reaches the sandbox, but its hash is what the gateway keeps, and no step shows it.
     const provArgs = pipe.calls.find((c) => c.args?.args?.[1] === 'sudo')!.args.args;
     const url = provArgs[6] as string;
@@ -173,7 +178,7 @@ describe('FbkProvider', () => {
 
   it('moves the address of an earlier gateway to deny', async () => {
     const store = memStore();
-    store.setEgressIp('172.20.0.9');
+    store.addEgressIp('172.20.0.9');
     const pipe = fakePipe([{ text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any, { code: 0 }, { code: 0 }, LS_EMPTY, { code: 0 }, LS_ONE, { code: 0 }, PROBE_OK]);
     const r = await prov(pipe as any, store).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
     expect(r.ok).toBe(true);
@@ -194,30 +199,54 @@ describe('FbkProvider', () => {
     const r = await prov(pipe as any, store).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
     expect(r.ok).toBe(false);
     expect(store.identified('my-app')).toBe(false);
+    expect(store.routed['my-app']).toBeUndefined();
     expect(store.ws['my-app']).toBe('/w');
   });
 
   it('reconcile moves every sandbox, not only the first, and keeps the old baseline until all are done', async () => {
     const store = memStore();
-    store.setWorkspace('a', '/a'); store.saveIdentity('a', 'old-a');
-    store.setWorkspace('b', '/b'); store.saveIdentity('b', 'old-b');
-    store.setEgressIp('172.20.0.9');
+    store.setWorkspace('a', '/a'); store.saveIdentity('a', 'old-a'); store.setRoutedTo('a', '172.20.0.9');
+    store.setWorkspace('b', '/b'); store.saveIdentity('b', 'old-b'); store.setRoutedTo('b', '172.20.0.9');
+    store.addEgressIp('172.20.0.9');
     const OLD = { text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any;
     const LS_AB = { code: 0, stdout: JSON.stringify([{ name: 'a', status: 'running' }, { name: 'b', status: 'running' }]) };
     const pipe = fakePipe([LS_AB, OLD, { code: 0 }, { code: 0 }, { code: 0 }, PROBE_OK, OLD, { code: 0 }, { code: 0 }, { code: 0 }, PROBE_OK]);
     expect(await prov(pipe as any, store).reconcile()).toBe(true);
     expect(store.ids.a).not.toBe('old-a');
     expect(store.ids.b).not.toBe('old-b');
-    expect(store.ip()).toBe(GW);
+    expect(store.routed).toEqual({ a: GW, b: GW });
   });
 
   it('reconcile reports not done (retry) when a sandbox cannot be moved', async () => {
     const store = memStore();
-    store.setWorkspace('my-app', '/w'); store.saveIdentity('my-app', 'old');
-    store.setEgressIp('172.20.0.9');
+    store.setWorkspace('my-app', '/w'); store.saveIdentity('my-app', 'old'); store.setRoutedTo('my-app', '172.20.0.9');
+    store.addEgressIp('172.20.0.9');
     const pipe = fakePipe([LS_ONE, { text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any, { code: 1, stderr: 'busy' }]);
     expect(await prov(pipe as any, store).reconcile()).toBe(false);
-    expect(store.ip()).toBe('172.20.0.9');
+    expect(store.routed['my-app']).toBe('172.20.0.9');
+  });
+
+  it('a create after two address changes still knows every Huddle address as its own', async () => {
+    const store = memStore();
+    store.addEgressIp('172.20.0.7'); store.addEgressIp('172.20.0.9');
+    const pipe = fakePipe([{ text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.7\n  - 172.20.0.9\n' } as any,
+      { code: 0 }, { code: 0 }, { code: 0 }, LS_EMPTY, { code: 0 }, LS_ONE, { code: 0 }, PROBE_OK]);
+    const r = await prov(pipe as any, store).create({ agent: 'shell', workspaces: [{ path: '/w', readOnly: false }] });
+    expect(r.ok).toBe(true);
+    expect(pipe.calls.slice(1, 4).map((c) => c.args.args.slice(0, 2).concat(c.args.args[3]))).toEqual([
+      ['network', 'deny', '172.20.0.7'], ['network', 'deny', '172.20.0.9'], ['network', 'allow', GW]]);
+  });
+
+  it('reconcile stops touching sandboxes once Firebrick is switched off', async () => {
+    const store = memStore();
+    store.setWorkspace('my-app', '/w');
+    const pipe = fakePipe([LS_ONE]);
+    const p = prov(pipe as any, store);
+    const origList = (p as any).listAll.bind(p);
+    (p as any).listAll = async () => { const r = await origList(); store.setEnabled(false); return r; };
+    expect(await p.reconcile()).toBe(true);
+    expect(pipe.calls.length).toBe(1);
+    expect(store.identified('my-app')).toBe(false);
   });
 
   it('refuses when the gateway address is unknown', async () => {
@@ -238,10 +267,10 @@ describe('FbkProvider', () => {
     const store = memStore();
     store.setWorkspace('my-app', '/w');
     store.saveIdentity('my-app', 'old');
-    store.setEgressIp('172.20.0.9');
+    store.addEgressIp('172.20.0.9'); store.setRoutedTo('my-app', '172.20.0.9');
     const pipe = fakePipe([LS_ONE, { text: 'network:\n  enforce: true\n  allow:\n  - 172.20.0.9\n' } as any, { code: 0 }, { code: 0 }, { code: 0 }, PROBE_OK]);
     expect(await prov(pipe as any, store).reconcile()).toBe(true);
-    expect(store.ip()).toBe(GW);
+    expect(store.routed['my-app']).toBe(GW);
     expect(store.ids['my-app']).not.toBe('old');
   });
 
