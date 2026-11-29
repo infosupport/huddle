@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output, inject } from '@angular/core';
 import { forkJoin, Observable } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { StateService } from '../../../core/services/state.service';
@@ -84,6 +84,7 @@ export function toPathPrefix(path: string): string {
 // so the page can reload what it shows besides the shared state.
 @Component({
   selector: 'app-pending-requests',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [RelTimePipe, IconComponent, PieMenuComponent],
   templateUrl: './pending-requests.component.html',

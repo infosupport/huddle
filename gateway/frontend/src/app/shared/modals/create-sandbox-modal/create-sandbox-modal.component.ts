@@ -1,4 +1,4 @@
-import { Component, NgZone, inject, effect, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, effect } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ModalService } from '../../../core/services/modal.service';
@@ -23,6 +23,7 @@ interface FolderRow { hostPath: string; readOnly: boolean; }
 // from that provider's "+" on Dev Environments, so there is no type to choose.
 @Component({
   selector: 'app-create-sandbox-modal',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [FormsModule, RouterLink, FolderSelectComponent, IconComponent],
   templateUrl: './create-sandbox-modal.component.html',
@@ -140,7 +141,6 @@ interface FolderRow { hostPath: string; readOnly: boolean; }
 export class CreateSandboxModalComponent {
   modalService = inject(ModalService);
   private api = inject(ApiService);
-  private zone = inject(NgZone);
 
   /** The provider this modal was opened for, once GET /api/environments answered. */
   provider: ProviderStatus | null = null;
@@ -184,12 +184,9 @@ export class CreateSandboxModalComponent {
   }
 
   constructor() {
-    // The effect runs outside the Angular zone: without zone.run the provider
-    // list would arrive without a change detection, and the dialog would keep
-    // showing "Create sandbox" with no agents until the next click.
     effect(() => {
       const id = this.modalService.sandboxProvider();
-      if (id !== null) untracked(() => this.zone.run(() => this.onOpen(id)));
+      if (id !== null) this.onOpen(id);
     });
   }
 

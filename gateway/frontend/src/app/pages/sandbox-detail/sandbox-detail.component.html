@@ -43,7 +43,7 @@
   </div>
   <div class="cd-meta__item">
     <span class="cd-meta__label">SSH</span>
-    <span class="cd-meta__value"><code>ssh {{ sshHost() || name + '.sbx' }}</code></span>
+    <span class="cd-meta__value"><code>ssh {{ sshHost() || name + '.' + provider }}</code></span>
   </div>
   <div class="cd-meta__item">
     <span class="cd-meta__label">Firewall scope</span>

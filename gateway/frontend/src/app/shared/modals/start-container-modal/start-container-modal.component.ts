@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, effect, inject, NgZone, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, effect, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ModalService } from '../../../core/services/modal.service';
 import { ApiService } from '../../../core/services/api.service';
@@ -44,7 +44,6 @@ interface RememberedLayout {
   `]
 })
 export class StartContainerModalComponent {
-  private zone = inject(NgZone);
   modalService = inject(ModalService);
   private api = inject(ApiService);
   private state = inject(StateService);
@@ -78,11 +77,9 @@ export class StartContainerModalComponent {
   get open() { return this.modalService.startOpen(); }
 
   constructor() {
-    // Effects run outside the Angular zone; zone.run makes the lists loaded in
-    // onOpen show up when they arrive instead of at the next click.
     effect(() => {
       if (this.modalService.startOpen()) {
-        untracked(() => this.zone.run(() => this.onOpen()));
+        this.onOpen();
       }
     });
   }

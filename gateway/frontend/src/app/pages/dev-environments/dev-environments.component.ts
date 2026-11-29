@@ -1,4 +1,4 @@
-import { Component, inject, signal, computed, effect, DestroyRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal, computed, effect, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { NgClass } from '@angular/common';
@@ -37,6 +37,7 @@ interface EnvRow {
 // page. Providers are switched on/off in Settings.
 @Component({
   selector: 'app-dev-environments',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [RouterLink, NgClass],
   templateUrl: './dev-environments.component.html',

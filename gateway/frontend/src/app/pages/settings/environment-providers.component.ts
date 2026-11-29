@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import {
   ApiService, HOST_PIPE_OFFLINE_HINT, ProviderStatus, providerFeatures, SandboxStep, isHostPipeOffline, isProviderDisabled,
 } from '../../core/services/api.service';
@@ -9,6 +9,7 @@ import { ModalService } from '../../core/services/modal.service';
 // its sandboxes. The Dev Environments page links here.
 @Component({
   selector: 'app-environment-providers',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   template: `
     @if (loading()) {

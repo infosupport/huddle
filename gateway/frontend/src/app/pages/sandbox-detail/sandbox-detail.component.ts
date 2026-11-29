@@ -1,4 +1,4 @@
-import { Component, inject, signal, computed, DestroyRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal, computed, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService, HOST_PIPE_OFFLINE_HINT, SandboxInfo, isHostPipeOffline, isProviderDisabled, providerFeatures } from '../../core/services/api.service';
@@ -13,6 +13,7 @@ import { FirewallGroupsPanelComponent } from '../firewall/firewall-groups-panel.
 // requests and rules are the ones with that container_id.
 @Component({
   selector: 'app-sandbox-detail',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [RouterLink, IconComponent, PendingRequestsComponent, FirewallGroupsPanelComponent],
   templateUrl: './sandbox-detail.component.html',
