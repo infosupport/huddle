@@ -297,7 +297,16 @@ Limits, for now:
 ### fbk egress
 
 Every Firebrick sandbox Huddle creates reaches the network only through the Huddle firewall, under the
-rule scope `fbk:<name>`. Linux only: it needs a host that can route to container addresses.
+rule scope `fbk:<name>`. The host must reach the gateway container's address (Firebrick's proxy runs on the
+host and connects there).
+
+Tests: `.github/workflows/firebrick.yml` runs the host-agent parts and the `fbk` binary on Linux, macOS and
+Windows runners, and the end-to-end check (`scripts/e2e-firebrick.mjs`: create through Huddle, allowed and held
+hosts, no way around Huddle, git and dockerd through the proxy) on a Linux runner with KVM. GitHub's Windows
+and macOS runners cannot start a microVM nor run the Linux gateway container, so the same check runs there on
+self-hosted runners (labels `self-hosted`, `firebrick`, `windows`/`macos`; Docker and `fbk` installed) once the
+repository variable `FBK_E2E_SELF_HOSTED` names them, e.g. `windows,macos`. That job runs `huddle init`, so give
+it a machine of its own.
 
 - **One allowed address.** Firebrick enforces a network policy per sandbox on the host. Before `fbk start`
   Huddle reads the folder's `.firebrick.yml` (`fbk.spec`; `fbk init` when there is none) and runs

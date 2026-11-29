@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fbkSpec, MAX_SPEC_BYTES } from '../src/pipe/fbk-spec';
 
 // fbk.spec reads one file, .firebrick.yml, from a project folder (gateway: "fbk egress").
-describe.runIf(process.platform !== 'win32')('fbk.spec', () => {
+describe('fbk.spec', () => {
   function tmp() {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'huddle-fbkspec-')));
     const home = path.join(root, '.huddle');
@@ -23,13 +23,21 @@ describe.runIf(process.platform !== 'win32')('fbk.spec', () => {
     } finally { t.done(); }
   });
 
-  it('refuses a link, a huge file and a folder in ~/.huddle', () => {
+  it.runIf(process.platform !== 'win32')('refuses a .firebrick.yml that is a link', () => {
     const t = tmp();
     try {
       fs.writeFileSync(path.join(t.root, 'secret.txt'), 'x');
       fs.symlinkSync(path.join(t.root, 'secret.txt'), path.join(t.proj, '.firebrick.yml'));
       expect(() => fbkSpec({ cwd: t.proj }, t.home)).toThrow(/not a regular file/);
-      fs.unlinkSync(path.join(t.proj, '.firebrick.yml'));
+    } finally { t.done(); }
+  });
+
+  it('refuses a folder, a huge file and a folder in ~/.huddle', () => {
+    const t = tmp();
+    try {
+      fs.mkdirSync(path.join(t.proj, '.firebrick.yml'));
+      expect(() => fbkSpec({ cwd: t.proj }, t.home)).toThrow(/not a regular file/);
+      fs.rmdirSync(path.join(t.proj, '.firebrick.yml'));
       fs.writeFileSync(path.join(t.proj, '.firebrick.yml'), 'x'.repeat(MAX_SPEC_BYTES + 1));
       expect(() => fbkSpec({ cwd: t.proj }, t.home)).toThrow(/larger than/);
       expect(() => fbkSpec({ cwd: t.home }, t.home)).toThrow(/Huddle's own folder/);
