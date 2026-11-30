@@ -907,7 +907,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
 
   app.get<{ Querystring: { ide?: string } }>('/api/docker/base-image', async (req, reply) => {
     if (!isIdeName(req.query.ide)) {
-      return reply.code(400).send({ error: 'ide query param must be "rider", "intellij" or "vscode"' });
+      return reply.code(400).send({ error: 'ide query param must be "rider", "intellij", "webstorm" or "vscode"' });
     }
     return { imageName: getBaseImageName(req.query.ide), ide: req.query.ide };
   });
