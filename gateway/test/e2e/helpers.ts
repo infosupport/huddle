@@ -176,6 +176,19 @@ export async function setActionPolicy(container: string, action: string, enabled
   );
 }
 
+// Zet alle actie-toggles van een container terug op hun catalogus-default.
+// Toggles staan per containernaam in de db en overleven het verwijderen van de
+// container; zonder reset start de volgende run met 'docker ps' al toegestaan.
+export async function resetActionPolicies(container: string): Promise<void> {
+  const { actions } = await api('GET', '/api/authz/docker-actions') as
+    { actions: { action: string; defaultEnabled: boolean }[] };
+  const { policies } = await api('GET', `/api/authz/docker-actions/${encodeURIComponent(container)}`) as
+    { policies: Record<string, boolean> };
+  for (const { action, defaultEnabled } of actions) {
+    if (policies[action] !== defaultEnabled) await setActionPolicy(container, action, defaultEnabled);
+  }
+}
+
 // ── Container-lifecycle via de huddle API ────────────────────────────────────
 export async function spawnDevcontainer(): Promise<void> {
   await api('POST', '/api/docker/start', {

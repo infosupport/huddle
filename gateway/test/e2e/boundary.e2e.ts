@@ -5,7 +5,8 @@ import {
   spawnDevcontainer, removeDevcontainer,
   execIn, execInAs, curlStatusIn, run,
   clearRulesForDomain, allowDomain, createRule, enablePathMode,
-  setGrant, revokeGrant, grantSudoAccess, revokeSudoAccess, setActionPolicy, sleep,
+  setGrant, revokeGrant, grantSudoAccess, revokeSudoAccess, setActionPolicy,
+  resetActionPolicies, sleep,
 } from './helpers';
 
 // ── LIVE security-boundary suite (T1–T11 stijl) ─────────────────────────────
@@ -36,6 +37,7 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
   afterAll(async () => {
     await revokeGrant(E2E_NAME);
     await revokeSudoAccess(E2E_NAME);
+    await resetActionPolicies(E2E_NAME);
     await clearRulesForDomain(TEST_DOMAIN);
     await clearRulesForDomain(SUDO_TEST_DOMAIN);
     await removeDevcontainer();

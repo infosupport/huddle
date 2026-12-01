@@ -33,7 +33,9 @@ Optional overrides (env):
 | `HUDDLE_E2E_IDE` | `vscode` | ide type for the spawn |
 | `HUDDLE_E2E_NAME` | `devcontainer-e2e-boundary` | name of the throwaway container |
 
-The suite cleans up the container + test rules afterwards (`afterAll`).
+The suite cleans up the container, test rules and Docker action toggles afterwards
+(`afterAll`). The toggles are stored per container name and survive container
+removal, so without this the next run would start with them still switched on.
 
 ## What is tested
 
