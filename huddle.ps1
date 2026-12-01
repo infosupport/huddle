@@ -10,12 +10,12 @@ $HUDDLE_PORT      = 3000
 # een Dockerfile en draagt LABEL com.devcontainer.ide=<ide>. Snapshots inheriten
 # datzelfde label zodat de spawn-flow ze per IDE kan filteren.
 $IDE_DEFS = @(
-    [PSCustomObject]@{ Key = 'rider';    Display = 'Rider';    Backend = 'Rider';    Image = 'localhost/huddle/base-devimage-rider';    Folder = 'base-devimage-rider' }
-    [PSCustomObject]@{ Key = 'intellij'; Display = 'IntelliJ'; Backend = 'IntelliJ'; Image = 'localhost/huddle/base-devimage-intellij'; Folder = 'base-devimage-intellij' }
-    [PSCustomObject]@{ Key = 'webstorm'; Display = 'WebStorm'; Backend = 'WebStorm'; Image = 'localhost/huddle/base-devimage-webstorm'; Folder = 'base-devimage-webstorm' }
     # VS Code installeert zijn eigen backend (VS Code Server) in de container bij
     # het attachen — er hoeft dus geen IDE-distro gedownload te worden zoals bij JB.
     [PSCustomObject]@{ Key = 'vscode';   Display = 'VS Code';  Backend = 'VSCode';   Image = 'localhost/huddle/base-devimage-vscode';   Folder = 'base-devimage-vscode' }
+    [PSCustomObject]@{ Key = 'rider';    Display = 'Rider';    Backend = 'Rider';    Image = 'localhost/huddle/base-devimage-rider';    Folder = 'base-devimage-rider' }
+    [PSCustomObject]@{ Key = 'intellij'; Display = 'IntelliJ'; Backend = 'IntelliJ'; Image = 'localhost/huddle/base-devimage-intellij'; Folder = 'base-devimage-intellij' }
+    [PSCustomObject]@{ Key = 'webstorm'; Display = 'WebStorm'; Backend = 'WebStorm'; Image = 'localhost/huddle/base-devimage-webstorm'; Folder = 'base-devimage-webstorm' }
 )
 
 $TempDir = if ($env:TEMP) { $env:TEMP } elseif ($env:TMPDIR) { $env:TMPDIR.TrimEnd('/') } else { '/tmp' }
