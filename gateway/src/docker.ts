@@ -4,6 +4,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { createContainerProxy } from './socket-proxy';
 import { listFolderMappings, getResourceDefaults } from './host-config';
+import { IDE_NAMES, isIdeName, type IdeName } from './ide';
 import { buildEnvMappings } from './env-mappings';
 import type { ExecResult } from './sudo-grant';
 import { getCaCertPem } from './tls-ca';
@@ -249,16 +250,15 @@ iptables -A OUTPUT -p tcp -j DROP
   }
 }
 
-export type IdeName = 'rider' | 'intellij' | 'webstorm' | 'vscode';
-
-export function isIdeName(value: unknown): value is IdeName {
-  return value === 'rider' || value === 'intellij' || value === 'webstorm' || value === 'vscode';
-}
-
 export function getBaseImageName(ide: IdeName): string {
   const envKey = `BASE_IMAGE_${ide.toUpperCase()}`;
   // Built locally by the CLI (`huddle images build`) or by ensureBaseImage(); never pulled.
   return process.env[envKey] ?? `localhost/huddle/base-devimage-${ide}:latest`;
+}
+
+/** Huddle's own base image for every IDE: these run as-is, without the Huddle layer. */
+export function getHuddleBaseImages(): string[] {
+  return IDE_NAMES.map(getBaseImageName);
 }
 
 export async function inspectContainer(name: string): Promise<any> {
@@ -637,7 +637,7 @@ export async function pullImage(ref: string): Promise<void> {
  * a cached derived image, built on `netName` so its downloads go through Huddle.
  */
 export async function resolveRunImage(imageName: string, ideName: IdeName, netName: string): Promise<string> {
-  const baseImages = (['rider', 'intellij', 'vscode'] as IdeName[]).map(getBaseImageName);
+  const baseImages = getHuddleBaseImages();
   if (!(await imageExists(imageName))) {
     const dockerfilePath = `/base-devimage-${ideName}/Dockerfile`;
     if (!needsHuddleLayer(imageName, null, baseImages)) {

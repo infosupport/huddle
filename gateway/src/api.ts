@@ -60,11 +60,10 @@ import {
   startExistingContainer,
   cleanupContainerNetwork,
   resolveContainerByIp,
-  isIdeName,
   execInContainer,
   type StartParams,
-  type IdeName,
 } from './docker';
+import { IDE_NAMES, isIdeName, type IdeName } from './ide';
 import { grantSudo, revokeSudo } from './sudo-grant';
 import { prepareSshLink, removeSshRelay, SshLinkError } from './ssh-link';
 import {
@@ -953,7 +952,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
 
   app.get<{ Querystring: { ide?: string } }>('/api/docker/base-image', async (req, reply) => {
     if (!isIdeName(req.query.ide)) {
-      return reply.code(400).send({ error: 'ide query param must be "rider", "intellij" or "vscode"' });
+      return reply.code(400).send({ error: `ide query param must be one of ${IDE_NAMES.join(', ')}` });
     }
     return { imageName: getBaseImageName(req.query.ide), ide: req.query.ide };
   });
