@@ -319,6 +319,16 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
       expect(code).toBe('401');
     });
 
+    // Fastify decodeert het pad vóór het routeren: /%61pi/rules belandt op de
+    // /api/rules-handler. De auth-gate keek naar de rauwe URL en liet zo elk
+    // %-encoded "/api/"-prefix zonder token door.
+    it('%-encoded API-pad omzeilt de operator-auth niet (→ 401)', () => {
+      for (const path of ['/%61pi/rules', '/%61%70%69/authz/grants']) {
+        const code = curlStatusIn(E2E_NAME, `http://huddle:3000${path}`, `--noproxy '*' --path-as-is`);
+        expect(code, path).toBe('401');
+      }
+    });
+
     it('sudo-audit ingest is wél bereikbaar (→ 200)', () => {
       const r = execIn(
         E2E_NAME,
