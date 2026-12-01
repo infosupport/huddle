@@ -3,6 +3,7 @@ import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
 import { ApiService, EnvMapping, FolderMapping, HuddleSettings } from '../../core/services/api.service';
+import { IDE_OPTIONS, IdeName } from '../../core/models/container.model';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { FolderSelectComponent } from '../../shared/components/folder-select/folder-select.component';
 import { EnvironmentProvidersComponent } from './environment-providers.component';
@@ -26,12 +27,23 @@ import { EnvironmentProvidersComponent } from './environment-providers.component
     }
 
     <div class="card">
-      <h2>Resource limits</h2>
+      <h2>Devcontainer defaults</h2>
       <p class="hint">
-        Default CPU and memory limits for new devcontainers. Leave empty for no limit.
+        The IDE preselected when you start a devcontainer (here, or with <code>huddle start</code>
+        without <code>--ide</code>), and the default CPU and memory limits. Leave a limit empty for no limit.
         Stored in <code>~/.huddle/config.json</code>; applies to the next devcontainer you start.
       </p>
       <form (ngSubmit)="saveResources()">
+        <div class="field-row">
+          <div class="field">
+            <label for="defaultIde">Default IDE</label>
+            <select id="defaultIde" [(ngModel)]="resources.defaultIde" name="defaultIde">
+              @for (opt of ideOptions; track opt.value) {
+                <option [value]="opt.value">{{ opt.label }}</option>
+              }
+            </select>
+          </div>
+        </div>
         <div class="field-row">
           <div class="field">
             <label>Default memory (e.g. 4g, 2048m)</label>
@@ -287,6 +299,7 @@ import { EnvironmentProvidersComponent } from './environment-providers.component
     .field-row { display: flex; gap: 16px; flex-wrap: wrap; }
     label { display: block; margin-bottom: 4px; font-size: 0.9em; color: var(--muted, #888); }
     textarea { width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-family: monospace; font-size: 0.85em; box-sizing: border-box; resize: vertical; }
+    select { min-width: 220px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 0.95em; }
     input[type=text], input:not([type]) { width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 0.95em; box-sizing: border-box; }
     .checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 0.9em; cursor: pointer; }
     .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
@@ -327,7 +340,12 @@ export class SettingsComponent implements OnInit, AfterViewInit {
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
 
-  resources: HuddleSettings = { defaultMemory: '', defaultCpus: '', extensionsFolder: '', firewallRulesFolder: '' };
+  readonly ideOptions = IDE_OPTIONS;
+  resources: HuddleSettings = { defaultMemory: '', defaultCpus: '', defaultIde: 'intellij', extensionsFolder: '', firewallRulesFolder: '' };
+  // The IDE as loaded from (or last saved to) the config. Save only sends the IDE
+  // when it differs, so saving the limits never pins it into the file, and a
+  // failed load never overwrites it with the placeholder above.
+  private savedIde?: IdeName;
   mappings = signal<FolderMapping[]>([]);
   error = signal<string | null>(null);
   savingResources = signal(false);
@@ -350,7 +368,7 @@ export class SettingsComponent implements OnInit, AfterViewInit {
 
   ngOnInit(): void {
     this.api.getSettings().subscribe({
-      next: (s) => { this.resources = { ...s }; this.configMounted.set(s.hostConfigMounted ?? null); },
+      next: (s) => { this.resources = { ...s, defaultIde: s.defaultIde ?? 'intellij' }; this.savedIde = this.resources.defaultIde; this.configMounted.set(s.hostConfigMounted ?? null); },
       error: (e) => this.error.set(e.message),
     });
     this.loadMappings();
@@ -376,9 +394,11 @@ export class SettingsComponent implements OnInit, AfterViewInit {
     this.savingResources.set(true);
     this.resourceNote.set(null);
     this.error.set(null);
+    const ide = this.resources.defaultIde;
     this.api.saveSettings({
       defaultMemory: this.resources.defaultMemory,
       defaultCpus: this.resources.defaultCpus,
+      defaultIde: this.savedIde !== undefined && ide !== this.savedIde ? ide : undefined,
     }).subscribe({
       next: (res) => {
         this.savingResources.set(false);
@@ -386,6 +406,7 @@ export class SettingsComponent implements OnInit, AfterViewInit {
           this.configMounted.set(false);
           this.error.set('Could not save — the CLI config is not mounted into Huddle. Run `huddle restart` on the host first.');
         } else {
+          if (this.savedIde !== undefined) this.savedIde = ide;
           this.resourceNote.set('Saved');
         }
       },

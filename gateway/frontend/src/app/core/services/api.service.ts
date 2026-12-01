@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, throwError } from 'rxjs';
 import { catchError } from 'rxjs/operators';
-import { Container, ContainerDetail, DockerImage } from '../models/container.model';
+import { Container, ContainerDetail, DockerImage, IdeName } from '../models/container.model';
 import { Rule, RuleStatus } from '../models/rule.model';
 import { Grant, GrantMap } from '../models/grant.model';
 import { DockerActionCatalog, DockerActionPolicies, DockerActionPolicyResult } from '../models/docker-action.model';
@@ -13,6 +13,7 @@ import { FirewallGroup, GroupDetail, ImportGroupResult } from '../models/group.m
 export interface HuddleSettings {
   defaultMemory: string;
   defaultCpus: string;
+  defaultIde?: IdeName;
   extensionsFolder: string;
   firewallRulesFolder: string;
   hostConfigMounted?: boolean;

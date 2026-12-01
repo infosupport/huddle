@@ -12,8 +12,10 @@ import { runTriageAgent } from './triage-agent';
 import { runUpdateAgent } from './update-agent';
 import { runPipe } from './pipe/command';
 import { resolveImages } from './images';
-import { IDES, Ide, buildImages, printStatus } from './base-images';
-import { imageTag } from './config';
+import { buildImages, printStatus } from './base-images';
+import { imageTag, readConfig } from './config';
+import { runConfig } from './config-command';
+import { IDE_NAMES, IdeName, resolveDefaultIde } from './ide';
 import { resolveRuntime } from './runtime';
 import { cliVersion } from './self-update';
 import { dim } from './utils';
@@ -33,7 +35,7 @@ interface ParsedArgs {
 
 const VALUE_FLAGS = new Set(['url', 'ide', 'name', 'image', 'workspace', 'container', 'status', 'runtime', 'experiment', 'path', 'ca-path', 'output', 'out', 'workspace-root']);
 const BOOLEAN_FLAGS = new Set(['help', 'h', 'empty', 'i', 'interactive', 'version', 'v', 'deny', 'docker-socket', 'force', 'replace', 'no-vscode-config']);
-const COMMANDS = new Set(['start', 'firewall', 'fw', 'extension', 'ext', 'init', 'restart', 'experiment', 'migrate', 'pipe', 'update-agent', 'triage-agent', 'images', 'help', 'version']);
+const COMMANDS = new Set(['start', 'config', 'firewall', 'fw', 'extension', 'ext', 'init', 'restart', 'experiment', 'migrate', 'pipe', 'update-agent', 'triage-agent', 'images', 'help', 'version']);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
@@ -137,6 +139,11 @@ Usage:
                                      start them via Docker or Podman
   huddle restart                     Recreate the gateway (e.g. to mount a changed
                                      team firewall-rules folder)
+  huddle config [list]               Show your Huddle settings (~/.huddle/config.json)
+  huddle config get <key>            Print one setting
+  huddle config set <key> <value>    Change a setting, e.g. huddle config set default-ide vscode
+                                     (same settings as the portal's Settings page)
+  huddle config unset <key>          Back to the built-in default
   huddle migrate [folder]            Wire an existing docker-compose devcontainer
                                      behind Huddle by generating an override file
   huddle pipe status                 Show whether the host pipe is online (lets the
@@ -188,7 +195,8 @@ Init options:
                                      (same as "huddle experiment use <nr>")
 
 Start options:
-  --ide <intellij|rider|webstorm|vscode> IDE (default: intellij)
+  --ide <vscode|rider|intellij|webstorm> IDE (default: the default-ide setting,
+                                     which is intellij unless changed)
   --workspace <path>                 Workspace directory (default: current directory)
   --mount <host>=<container>         Mount a host folder at an absolute container path, e.g.
                                      C:/projects/my-repo/backend=/workspace/backend
@@ -289,7 +297,7 @@ async function main(): Promise<void> {
     }
 
     await runStart({
-      ide: flagString(flags, 'ide') ?? 'intellij',
+      ide: flagString(flags, 'ide') ?? resolveDefaultIde(readConfig()),
       workspace: flagString(flags, 'workspace') ?? startArgs[0],
       mounts: mounts.length ? mounts.map(parseMountFlag) : undefined,
       workspaceRoot: flagString(flags, 'workspace-root'),
@@ -337,11 +345,11 @@ async function main(): Promise<void> {
     const tag = process.env.HUDDLE_IMAGES_TAG?.trim() || imageTag();
     if (subCmd === 'build') {
       const ide = flagString(flags, 'ide');
-      if (ide !== undefined && !(IDES as readonly string[]).includes(ide)) {
-        console.error(`Unknown IDE: ${ide} (choose from ${IDES.join(', ')})`);
+      if (ide !== undefined && !(IDE_NAMES as readonly string[]).includes(ide)) {
+        console.error(`Unknown IDE: ${ide} (choose from ${IDE_NAMES.join(', ')})`);
         process.exit(1);
       }
-      const ok = buildImages({ rt, tag, ides: ide ? [ide as Ide] : undefined, refresh: flagBool(flags, 'refresh') });
+      const ok = buildImages({ rt, tag, ides: ide ? [ide as IdeName] : undefined, refresh: flagBool(flags, 'refresh') });
       if (!ok) process.exit(1);
     } else if (subCmd === 'status') {
       printStatus(rt, tag);
@@ -454,6 +462,11 @@ async function main(): Promise<void> {
 
   if (cmd === 'pipe') {
     await runPipe({ action: sub });
+    return;
+  }
+
+  if (cmd === 'config') {
+    runConfig({ action: sub, key: positional[2], value: positional[3] });
     return;
   }
 

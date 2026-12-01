@@ -10,10 +10,9 @@
       <div class="modal-body">
         <label for="start-ide">IDE</label>
         <select id="start-ide" [(ngModel)]="ide" (ngModelChange)="onIdeChange()">
-          <option value="intellij">IntelliJ IDEA</option>
-          <option value="rider">Rider</option>
-          <option value="webstorm">WebStorm</option>
-          <option value="vscode">VS Code</option>
+          @for (opt of ideOptions; track opt.value) {
+            <option [value]="opt.value">{{ opt.label }}</option>
+          }
         </select>
 
         <label for="start-image">Image</label>

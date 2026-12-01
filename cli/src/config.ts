@@ -28,6 +28,9 @@ export interface HuddleConfig {
   // container without a restart. The CLI only needs to preserve them on write.
   defaultMemory?: string;
   defaultCpus?: string;
+  // IDE for `huddle start` without --ide and the portal's start dialog. Set with
+  // `huddle config set default-ide <ide>` or on the portal's Settings page.
+  defaultIde?: string;
   folderMappings?: FolderMapping[];
 }
 

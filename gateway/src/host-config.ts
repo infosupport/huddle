@@ -15,6 +15,7 @@
 import fs from 'fs';
 import { randomUUID } from 'crypto';
 import path from 'path';
+import { BUILTIN_DEFAULT_IDE, isIdeName, type IdeName } from './ide';
 
 const HOME_DIR = process.env.HUDDLE_HOME_DIR || '/huddle-home';
 const CONFIG_FILE = path.join(HOME_DIR, 'config.json');
@@ -108,6 +109,7 @@ export interface HostConfig {
   extensionsFolder?: string;
   defaultMemory?: string;
   defaultCpus?: string;
+  defaultIde?: string;
   folderMappings?: HostFolderMapping[];
   envMappings?: HostEnvMapping[];
   /**
@@ -339,6 +341,23 @@ export function setResourceDefaults(p: Partial<ResourceDefaults>): boolean {
   if (p.defaultCpus !== undefined) patch.defaultCpus = p.defaultCpus || undefined;
   if (Object.keys(patch).length === 0) return true;
   return updateHostConfig(patch);
+}
+
+// ── Default IDE ───────────────────────────────────────────────────────────────
+
+/**
+ * The IDE that the portal's start dialog preselects and that `huddle start` and
+ * the start API fall back to. The file is hand-editable, so an unknown value
+ * falls back to the built-in default rather than reaching the container setup.
+ */
+export function getDefaultIde(): IdeName {
+  const v = readHostConfig().defaultIde;
+  return isIdeName(v) ? v : BUILTIN_DEFAULT_IDE;
+}
+
+/** An empty value removes the key, which means "the built-in default". */
+export function setDefaultIde(ide: IdeName | ''): boolean {
+  return updateHostConfig({ defaultIde: ide || undefined });
 }
 
 // ── Folder mappings (#98) ─────────────────────────────────────────────────────

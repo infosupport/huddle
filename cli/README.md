@@ -21,7 +21,7 @@ Pulls `ghcr.io/infosupport/huddle:latest` and starts the container. Works with D
 ## Starting devcontainers
 
 ```bash
-huddle                 # start an IntelliJ devcontainer for the current directory
+huddle                 # start a devcontainer in your default IDE (IntelliJ unless changed)
 huddle ./project       # start for a specific directory
 huddle --ide rider
 huddle --ide webstorm
@@ -42,6 +42,21 @@ huddle --ide vscode \
   --mount ../frontend-repo=/workspaces/frontend \
   --workspace-root /workspaces --name corpa-dev
 ```
+
+### Default IDE
+
+Without `--ide`, `huddle` uses your default IDE, which is IntelliJ until you change it. 
+The portal's start dialog preselects the same IDE. 
+Change it on the portal's **Settings** page (*Devcontainer defaults*) or from the CLI:
+
+```bash
+huddle config set default-ide vscode   # vscode | rider | intellij | webstorm
+huddle config get default-ide
+huddle config unset default-ide        # back to IntelliJ
+huddle config                          # show all settings
+```
+
+Both write `defaultIde` in `~/.huddle/config.json`; no restart needed.
 
 Default API URL: `http://localhost:3000`. Override it with `--url` or `HUDDLE_URL`.
 
@@ -91,7 +106,7 @@ npm run install-global
 Main flags:
 
 ```text
---ide <intellij|rider|webstorm|vscode>
+--ide <vscode|rider|intellij|webstorm>
 --workspace <path>
 --mount <host>=<container>   (repeatable, container path must be absolute)
 --workspace-root <path>      (container path the IDE opens; requires --mount)

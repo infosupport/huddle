@@ -37,6 +37,8 @@ import {
   deleteEnvMapping,
   toWireEnvMapping,
   fromWireEnvPatch,
+  getDefaultIde,
+  setDefaultIde,
 } from './host-config';
 import { validateEnvVarName, validateEnvValue } from './env-mappings';
 import { containerPathError, defaultMultiMountWorkspace } from './workspace-root';
@@ -1044,7 +1046,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
       if (workspaceProblem) {
         return reply.code(400).send({ error: `containerWorkspace ${workspaceProblem}: "${containerWorkspace}"` });
       }
-      const ide: IdeName = isIdeName(ideName) ? ideName : 'intellij';
+      const ide: IdeName = isIdeName(ideName) ? ideName : getDefaultIde();
       // Only positive integers reach the mapping layer; anything else is dropped
       // rather than passed on (#108).
       const selectedEnvMappings = Array.isArray(envMappingIds)
@@ -1430,6 +1432,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
     return {
       defaultMemory: resources.defaultMemory,
       defaultCpus: resources.defaultCpus,
+      defaultIde: getDefaultIde(),
       extensionsFolder: host.extensionsFolder ?? '',
       firewallRulesFolder: host.firewallRulesFolder ?? '',
       // Whether the CLI config is actually mounted; the portal warns if not.
@@ -1439,12 +1442,16 @@ export async function createApiServer(): Promise<FastifyInstance> {
     };
   });
 
-  app.post<{ Body: { defaultMemory?: string; defaultCpus?: string; extensionsFolder?: string; firewallRulesFolder?: string; hostAgentLogs?: boolean } }>(
+  app.post<{ Body: { defaultMemory?: string; defaultCpus?: string; defaultIde?: string; extensionsFolder?: string; firewallRulesFolder?: string; hostAgentLogs?: boolean } }>(
     '/api/settings',
     async (req, reply) => {
-      const { defaultMemory, defaultCpus, extensionsFolder, firewallRulesFolder, hostAgentLogs } = req.body;
+      const { defaultMemory, defaultCpus, defaultIde, extensionsFolder, firewallRulesFolder, hostAgentLogs } = req.body;
       if (hostAgentLogs !== undefined && typeof hostAgentLogs !== 'boolean') {
         return reply.code(400).send({ error: 'hostAgentLogs must be true or false' });
+      }
+      // An empty string clears the setting (back to the built-in default).
+      if (defaultIde !== undefined && defaultIde !== '' && !isIdeName(defaultIde)) {
+        return reply.code(400).send({ error: `defaultIde must be one of ${IDE_NAMES.join(', ')}` });
       }
       let restartRequired = false;
       let persisted = true;
@@ -1452,6 +1459,10 @@ export async function createApiServer(): Promise<FastifyInstance> {
       // gateway reads them when it creates the next devcontainer (#98).
       if (defaultMemory !== undefined || defaultCpus !== undefined) {
         persisted = setResourceDefaults({ defaultMemory, defaultCpus }) && persisted;
+      }
+      // Read at container-create time like the limits, so no restart either.
+      if (defaultIde !== undefined) {
+        persisted = setDefaultIde(defaultIde as IdeName | '') && persisted;
       }
       // Folder paths are written into the mounted CLI config. They only take
       // effect after the CLI re-mounts them, so signal that a restart is needed.

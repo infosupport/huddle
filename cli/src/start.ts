@@ -5,6 +5,7 @@ import { bold, green, cyan, dim, yellow } from './utils';
 import { findImageConfigs, writeAttachedContainerConfig } from './vscode';
 import { ensureImageForStart } from './base-images';
 import { resolveRuntime } from './runtime';
+import { IdeName, parseIde } from './ide';
 
 export interface StartOptions {
   ide: string;
@@ -17,7 +18,6 @@ export interface StartOptions {
   vscodeConfig?: boolean;
 }
 
-type IdeName = 'rider' | 'intellij' | 'webstorm' | 'vscode';
 
 interface BaseImageResponse {
   imageName: string;
@@ -215,13 +215,4 @@ function validateContainerPath(path: string): string {
     throw new Error(`Invalid --mount container path: "${path}". Use an absolute path, e.g. /workspace/backend.`);
   }
   return trimmed;
-}
-
-function parseIde(value: string): IdeName {
-  const normalized = value.toLowerCase().replace(/[ _-]+/g, '');
-  if (normalized === 'rider') return 'rider';
-  if (normalized === 'vscode' || normalized === 'code') return 'vscode';
-  if (normalized === 'webstorm' || normalized === 'ws') return 'webstorm';
-  if (normalized === 'intellij' || normalized === 'intelij' || normalized === 'idea') return 'intellij';
-  throw new Error(`Unknown IDE: ${value}. Choose intellij, rider, webstorm, or vscode.`);
 }

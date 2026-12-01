@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { ModalService } from '../../../core/services/modal.service';
 import { ApiService } from '../../../core/services/api.service';
 import { StateService } from '../../../core/services/state.service';
-import { DockerImage } from '../../../core/models/container.model';
+import { DockerImage, IDE_OPTIONS, IdeName } from '../../../core/models/container.model';
 import { EnvMapping } from '../../../core/services/api.service';
 import { FmtBytesPipe } from '../../pipes/fmt-bytes.pipe';
 import { FolderSelectComponent } from '../../components/folder-select/folder-select.component';
@@ -54,7 +54,11 @@ export class StartContainerModalComponent {
   // Sentinel option value for a free-text image reference.
   readonly CUSTOM_IMAGE = '__custom__';
   customImage = '';
-  ide: 'rider' | 'intellij' | 'webstorm' | 'vscode' = 'intellij';
+  readonly ideOptions = IDE_OPTIONS;
+  // Preselected from the Default IDE setting once it loads, unless the user
+  // already picked one in the meantime.
+  ide: IdeName = 'intellij';
+  private ideTouched = false;
   mode: 'single' | 'multi' = 'single';
   workspace = '';
   mounts: { hostPath: string; containerPath: string }[] = [];
@@ -87,6 +91,7 @@ export class StartContainerModalComponent {
   onOpen(): void {
     this.selectedImage = '';
     this.ide = 'intellij';
+    this.ideTouched = false;
     this.mode = 'single';
     this.workspace = '';
     this.mounts = [];
@@ -103,21 +108,42 @@ export class StartContainerModalComponent {
     this.envLoadedKey = '';
     this.restoreRemembered();
     this.loadEnvMappings();
-    this.loadImagesForIde();
+    this.applyDefaultIde();
+  }
+
+  // The image list depends on the IDE, so it loads once the default is known.
+  // Without the setting (older gateway, failed request) IntelliJ stays.
+  private applyDefaultIde(): void {
+    this.api.getSettings().subscribe({
+      next: (s) => {
+        if (this.ideTouched) return; // the user picked one; onIdeChange loaded its images
+        if (s.defaultIde) this.ide = s.defaultIde;
+        this.loadImagesForIde();
+      },
+      error: () => { if (!this.ideTouched) this.loadImagesForIde(); },
+    });
   }
 
   // The IDE choice drives both the default base image and the snapshot filter.
   // Both endpoints are now IDE-specific; this method fetches them again.
   onIdeChange(): void {
+    this.ideTouched = true;
     this.selectedImage = '';
     this.loadImagesForIde();
   }
 
+  // A response for an IDE the user has since switched away from is dropped, so
+  // a slow earlier request cannot overwrite the images of the current IDE.
   private loadImagesForIde(): void {
-    this.api.getImages(this.ide).subscribe({ next: imgs => { this.images = imgs; }, error: () => {} });
-    this.api.getBaseImage(this.ide).subscribe({
-      next: b => { this.baseImage = b.imageName; if (!this.selectedImage) this.selectedImage = b.imageName; },
-      error: () => { this.baseImage = ''; }
+    const ide = this.ide;
+    this.api.getImages(ide).subscribe({ next: imgs => { if (ide === this.ide) this.images = imgs; }, error: () => {} });
+    this.api.getBaseImage(ide).subscribe({
+      next: b => {
+        if (ide !== this.ide) return;
+        this.baseImage = b.imageName;
+        if (!this.selectedImage) this.selectedImage = b.imageName;
+      },
+      error: () => { if (ide === this.ide) this.baseImage = ''; }
     });
   }
 
