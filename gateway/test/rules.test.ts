@@ -562,3 +562,67 @@ describe.skipIf(!sqliteAvailable)('checkRule', () => {
     });
   });
 });
+
+// `huddle firewall add` / portal "Add rule" on a domain a container already
+// requested used to trip the unique index and surface SQLite's raw message.
+describe.skipIf(!sqliteAvailable)('createOperatorRule', () => {
+  let rdb: typeof import('../src/db').db;
+  let createOperatorRule: typeof import('../src/rules').createOperatorRule;
+  let DuplicateRuleError: typeof import('../src/rules').DuplicateRuleError;
+
+  beforeAll(async () => {
+    const dbMod = await import('../src/db');
+    const rulesMod = await import('../src/rules');
+    rdb = dbMod.db;
+    createOperatorRule = rulesMod.createOperatorRule;
+    DuplicateRuleError = rulesMod.DuplicateRuleError;
+    dbMod.initDb();
+  });
+  beforeEach(() => { rdb.exec('DELETE FROM rules'); });
+
+  const rowsFor = (domain: string) =>
+    rdb.prepare(`SELECT id, container_id, status, path_pattern, path_mode FROM rules WHERE domain = ? COLLATE NOCASE ORDER BY id`).all(domain) as any[];
+
+  it('approves a pending per-container request in place instead of inserting', () => {
+    const req = rdb.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('req.test', ?, 'requested')`).run(CID);
+    const res = createOperatorRule({ domain: 'REQ.test', containerId: CID, status: 'allow', expiresAt: null, pathPattern: null });
+    expect(res).toEqual({ id: Number(req.lastInsertRowid), promoted: true });
+    expect(rowsFor('req.test')).toEqual([expect.objectContaining({ container_id: CID, status: 'allow' })]);
+  });
+
+  it('approves a pending global request in place', () => {
+    rdb.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('g.test', NULL, 'requested')`).run();
+    const res = createOperatorRule({ domain: 'g.test', containerId: null, status: 'deny', expiresAt: null, pathPattern: null });
+    expect(res.promoted).toBe(true);
+    expect(rowsFor('g.test')).toEqual([expect.objectContaining({ container_id: null, status: 'deny' })]);
+  });
+
+  it('approves a pending path request and puts the domain in path mode', () => {
+    rdb.prepare(`INSERT INTO rules (domain, container_id, status, path_pattern) VALUES ('p.test', ?, 'requested', '/api/*')`).run(CID);
+    createOperatorRule({ domain: 'p.test', containerId: CID, status: 'allow', expiresAt: null, pathPattern: '/api/*' });
+    const rows = rowsFor('p.test');
+    expect(rows).toContainEqual(expect.objectContaining({ path_pattern: '/api/*', status: 'allow' }));
+    expect(rows).toContainEqual(expect.objectContaining({ path_pattern: null, status: 'deny', path_mode: 1 }));
+  });
+
+  it('a global host-only rule still clears every container request for the domain', () => {
+    rdb.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('many.test', 'c1', 'requested')`).run();
+    rdb.prepare(`INSERT INTO rules (domain, container_id, status) VALUES ('many.test', 'c2', 'requested')`).run();
+    const res = createOperatorRule({ domain: 'many.test', containerId: null, status: 'allow', expiresAt: null, pathPattern: null });
+    expect(res.promoted).toBe(false);
+    expect(rowsFor('many.test')).toEqual([expect.objectContaining({ container_id: null, status: 'allow' })]);
+  });
+
+  it('refuses a real duplicate with a readable error naming the existing rule', () => {
+    const first = createOperatorRule({ domain: 'dup.test', containerId: null, status: 'allow', expiresAt: null, pathPattern: null });
+    let caught: unknown;
+    try {
+      createOperatorRule({ domain: 'Dup.Test', containerId: null, status: 'deny', expiresAt: null, pathPattern: null });
+    } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(DuplicateRuleError);
+    const msg = (caught as Error).message;
+    expect(msg).toBe(`dup.test is already allowed globally (rule #${first.id}). Change or delete that rule instead.`);
+    expect(msg).not.toMatch(/UNIQUE|constraint/i);
+    expect(rowsFor('dup.test')).toEqual([expect.objectContaining({ status: 'allow' })]);
+  });
+});

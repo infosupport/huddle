@@ -467,3 +467,74 @@ export function settlePathRule(id: number): void {
   // folder reload that drops the path rule drops its marker too.
   ensurePathModeMarker(rule.domain, rule.container_id, rule.group_id ?? undefined, rule.source);
 }
+
+// ── Operator-created rules (POST /api/rules: portal "Add rule" and `huddle firewall add`) ──
+
+export interface OperatorRuleInput {
+  domain: string;
+  containerId: string | null;
+  status: RuleStatus;
+  expiresAt: number | null;
+  pathPattern: string | null;
+}
+
+// An allow/deny rule with the same (domain, container, path) identity already
+// exists. Carries the existing row so the caller can name it instead of
+// surfacing SQLite's unique-index message.
+export class DuplicateRuleError extends Error {
+  constructor(readonly existing: { id: number; domain: string; container_id: string | null; status: RuleStatus; path_pattern: string | null }) {
+    const target = existing.path_pattern ? `${existing.domain}${existing.path_pattern}` : existing.domain;
+    const scope = existing.container_id ? `for ${existing.container_id}` : 'globally';
+    const verb = existing.status === 'requested' ? 'already requested' : `already ${existing.status === 'allow' ? 'allowed' : 'denied'}`;
+    super(`${target} is ${verb} ${scope} (rule #${existing.id}). Change or delete that rule instead.`);
+    this.name = 'DuplicateRuleError';
+  }
+}
+
+// Creates an operator rule, or decides a pending request for the same
+// (domain, container, path): a container that already hit the domain left a
+// 'requested' row with that identity, and adding the rule is then the same as
+// approving or denying that request — inserting would trip the unique index.
+// Any other existing row is a real duplicate → DuplicateRuleError.
+// Returns the id of the created or promoted rule.
+export function createOperatorRule(input: OperatorRuleInput): { id: number; promoted: boolean } {
+  const { domain, containerId, status, expiresAt, pathPattern } = input;
+  return db.transaction(() => {
+    const existing = db
+      .prepare(
+        `SELECT id, domain, container_id, status, path_pattern FROM rules
+         WHERE domain = ? COLLATE NOCASE AND COALESCE(container_id, '') = COALESCE(?, '') AND COALESCE(path_pattern, '') = COALESCE(?, '')`
+      )
+      .get(domain, containerId, pathPattern) as
+      | { id: number; domain: string; container_id: string | null; status: RuleStatus; path_pattern: string | null }
+      | undefined;
+
+    let id: number;
+    let promoted = false;
+    if (existing && existing.status === 'requested' && status !== 'requested') {
+      db.prepare(`UPDATE rules SET status = ?, expires_at = ?, updated_at = unixepoch() WHERE id = ?`).run(status, expiresAt, existing.id);
+      id = existing.id;
+      promoted = true;
+    } else if (existing) {
+      throw new DuplicateRuleError(existing);
+    } else {
+      const info = db
+        .prepare(`INSERT INTO rules (domain, container_id, status, expires_at, path_pattern) VALUES (?, ?, ?, ?, ?)`)
+        .run(domain, containerId, status, expiresAt, pathPattern);
+      id = Number(info.lastInsertRowid);
+    }
+
+    // A global host-only decision supersedes every container's host-only
+    // request for the domain; per-domain path rules stay so fine-grained policy
+    // can coexist. COLLATE NOCASE: requested rows are stored lowercase
+    // (canonicalizeHost), the operator may type mixed case.
+    if (containerId === null && pathPattern === null && (status === 'allow' || status === 'deny')) {
+      db.prepare(`DELETE FROM rules WHERE domain = ? COLLATE NOCASE AND status = 'requested' AND path_pattern IS NULL`).run(domain);
+    }
+    // A path-scoped rule is inert over HTTPS unless its domain is in path-mode
+    // (finding #6a): establish the host-only path_mode=1 marker so the CONNECT
+    // is admitted and the path rule can actually fire.
+    if (pathPattern !== null) settlePathRule(id);
+    return { id, promoted };
+  })();
+}

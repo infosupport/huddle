@@ -45,7 +45,7 @@ import { containerPathError, defaultMultiMountWorkspace } from './workspace-root
 import { normalizeHostPath, hostPathError, huddleHomeMountError } from './host-path';
 import { registerHostPipeRoutes } from './host-pipe-routes';
 import { DOCKER_ACTIONS, getEffectivePolicies, isKnownAction } from './docker-actions';
-import { ensurePathModeMarker, settlePathRule } from './rules';
+import { ensurePathModeMarker, settlePathRule, createOperatorRule, DuplicateRuleError } from './rules';
 import { sbxTrustsHuddleCa } from './environments/sbx-store';
 import { parseNoIntercept, shareable } from './firewall-group-envelope';
 import {
@@ -475,32 +475,21 @@ export async function createApiServer(): Promise<FastifyInstance> {
     // already matches case-insensitively (COLLATE NOCASE in db.ts + canonicalizeHost/
     // matchDomain, finding #3), so lowercasing is redundant and would change the
     // echo-back to clients.
+    // An already-requested domain is decided in place (see createOperatorRule);
+    // only a real duplicate is a 409, with a message naming the existing rule.
+    let created: { id: number; promoted: boolean };
     try {
-      const info = db
-        .prepare(
-          `INSERT INTO rules (domain, container_id, status, expires_at, path_pattern) VALUES (?, ?, ?, ?, ?)`
-        )
-        .run(domain, container_id, status, expires_at, path_pattern);
-      const inserted = db.prepare(`SELECT * FROM rules WHERE id = ?`).get(info.lastInsertRowid) as Rule;
-      // Only clean up the host-only requested row; per-domain path rules stay
-      // in place so that fine-grained policy can coexist. COLLATE NOCASE:
-      // requested rows are created lowercase (proxy/canonicalizeHost), so they
-      // match even if the operator supplies mixed-case here.
-      if (container_id === null && path_pattern === null && (status === 'allow' || status === 'deny')) {
-        db.prepare(`DELETE FROM rules WHERE domain = ? COLLATE NOCASE AND status = 'requested' AND path_pattern IS NULL`).run(domain);
+      created = createOperatorRule({ domain, containerId: container_id, status, expiresAt: expires_at, pathPattern: path_pattern });
+    } catch (err) {
+      if (err instanceof DuplicateRuleError) {
+        return reply.code(409).send({ error: 'duplicate', message: err.message, rule_id: err.existing.id });
       }
-      // A path-scoped rule is inert over HTTPS unless its domain is in path-mode
-      // (finding #6a): establish the host-only path_mode=1 marker so the CONNECT
-      // is admitted and the path rule can actually fire, matching the portal flow.
-      if (path_pattern !== null) {
-        ensurePathModeMarker(domain, container_id);
-      }
-      logAudit({ containerId: container_id, domain, action: `admin:rule-${status}`, ruleId: Number(info.lastInsertRowid) });
-      notifyStateChanged();
-      return inserted;
-    } catch (err: any) {
-      return reply.code(409).send({ error: 'duplicate', message: err.message });
+      throw err;
     }
+    const inserted = db.prepare(`SELECT * FROM rules WHERE id = ?`).get(created.id) as Rule;
+    logAudit({ containerId: container_id, domain, action: `admin:rule-${status}`, ruleId: created.id });
+    notifyStateChanged();
+    return inserted;
   });
 
   // ── Rules export / import (sharing rulesets, #69) ──────────────────────────
