@@ -59,6 +59,8 @@ export class StartContainerModalComponent {
   // already picked one in the meantime.
   ide: IdeName = 'intellij';
   private ideTouched = false;
+  // Counts the openings of the dialog, so an answer meant for an earlier one is dropped.
+  private opening = 0;
   mode: 'single' | 'multi' = 'single';
   workspace = '';
   mounts: { hostPath: string; containerPath: string }[] = [];
@@ -113,14 +115,17 @@ export class StartContainerModalComponent {
 
   // The image list depends on the IDE, so it loads once the default is known.
   // Without the setting (older gateway, failed request) IntelliJ stays.
+  // An answer that arrives after the dialog was closed and opened again is
+  // dropped: that opening asked for the setting itself.
   private applyDefaultIde(): void {
+    const opening = ++this.opening;
     this.api.getSettings().subscribe({
       next: (s) => {
-        if (this.ideTouched) return; // the user picked one; onIdeChange loaded its images
+        if (opening !== this.opening || this.ideTouched) return; // the user picked one; onIdeChange loaded its images
         if (s.defaultIde) this.ide = s.defaultIde;
         this.loadImagesForIde();
       },
-      error: () => { if (!this.ideTouched) this.loadImagesForIde(); },
+      error: () => { if (opening === this.opening && !this.ideTouched) this.loadImagesForIde(); },
     });
   }
 

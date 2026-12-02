@@ -1,0 +1,66 @@
+import { TestBed } from '@angular/core/testing';
+import { of, Subject } from 'rxjs';
+import { StartContainerModalComponent } from './start-container-modal.component';
+import { ApiService } from '../../../core/services/api.service';
+import { ModalService } from '../../../core/services/modal.service';
+import { StateService } from '../../../core/services/state.service';
+
+describe('StartContainerModal', () => {
+  let settings: Subject<{ defaultIde?: string }>[];
+  let api: any;
+  let modal: ModalService;
+
+  function open() {
+    const fixture = TestBed.createComponent(StartContainerModalComponent);
+    modal.openStart();
+    fixture.detectChanges();
+    return { fixture, c: fixture.componentInstance };
+  }
+
+  beforeEach(async () => {
+    try { localStorage.clear(); } catch { /* no storage */ }
+    settings = [];
+    api = {
+      getSettings: vi.fn(() => { const s = new Subject<{ defaultIde?: string }>(); settings.push(s); return s; }),
+      getImages: vi.fn(() => of([])),
+      getBaseImage: vi.fn((ide: string) => of({ imageName: `huddle-${ide}` })),
+      getEnvMappings: vi.fn(() => of([])),
+    };
+    await TestBed.configureTestingModule({
+      providers: [{ provide: ApiService, useValue: api }, { provide: StateService, useValue: {} }, ModalService],
+    }).compileComponents();
+    TestBed.overrideComponent(StartContainerModalComponent, { set: { template: '' } });
+    modal = TestBed.inject(ModalService);
+  });
+
+  it('preselects the default IDE from the settings', () => {
+    const { c } = open();
+    settings[0].next({ defaultIde: 'vscode' });
+    expect(c.ide).toBe('vscode');
+    expect(c.baseImage).toBe('huddle-vscode');
+  });
+
+  it('keeps the IDE the user picked before the settings arrived', () => {
+    const { c } = open();
+    c.ide = 'rider';
+    c.onIdeChange();
+    settings[0].next({ defaultIde: 'vscode' });
+    expect(c.ide).toBe('rider');
+  });
+
+  it('ignores the settings of an earlier opening of the dialog', () => {
+    const { fixture, c } = open();
+    modal.closeStart();
+    fixture.detectChanges();
+    modal.openStart();
+    fixture.detectChanges();
+    expect(settings.length).toBe(2);
+
+    settings[1].next({ defaultIde: 'vscode' });
+    // The default changed between the two openings; the first answer arrives last.
+    settings[0].next({ defaultIde: 'rider' });
+
+    expect(c.ide).toBe('vscode');
+    expect(c.baseImage).toBe('huddle-vscode');
+  });
+});
