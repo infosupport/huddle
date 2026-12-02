@@ -37,7 +37,9 @@ import { EnvironmentProvidersComponent } from './environment-providers.component
         <div class="field-row">
           <div class="field">
             <label for="defaultIde">Default IDE</label>
-            <select id="defaultIde" [(ngModel)]="resources.defaultIde" name="defaultIde">
+            <!-- Disabled until the setting has loaded: Save only sends an IDE it can compare. -->
+            <select id="defaultIde" [(ngModel)]="resources.defaultIde" name="defaultIde"
+                    [disabled]="savedIde === undefined">
               @for (opt of ideOptions; track opt.value) {
                 <option [value]="opt.value">{{ opt.label }}</option>
               }
@@ -345,7 +347,7 @@ export class SettingsComponent implements OnInit, AfterViewInit {
   // The IDE as loaded from (or last saved to) the config. Save only sends the IDE
   // when it differs, so saving the limits never pins it into the file, and a
   // failed load never overwrites it with the placeholder above.
-  private savedIde?: IdeName;
+  protected savedIde?: IdeName;
   mappings = signal<FolderMapping[]>([]);
   error = signal<string | null>(null);
   savingResources = signal(false);

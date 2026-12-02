@@ -11,14 +11,14 @@ export type IdeName = typeof IDE_NAMES[number];
 /** What a devcontainer gets when neither --ide nor the config names an IDE. */
 export const BUILTIN_DEFAULT_IDE: IdeName = 'intellij';
 
-/** Accepts the canonical names plus a few forgiving aliases (idea, code, ws). */
+const IDE_ALIASES: Record<string, IdeName> = { code: 'vscode', idea: 'intellij', intelij: 'intellij', ws: 'webstorm' };
+
+/** Accepts every name in IDE_NAMES plus a few forgiving aliases (code, idea, ws), in any case. */
 export function parseIde(value: string): IdeName {
   const normalized = value.toLowerCase().replace(/[ _-]+/g, '');
-  if (normalized === 'rider') return 'rider';
-  if (normalized === 'vscode' || normalized === 'code') return 'vscode';
-  if (normalized === 'webstorm' || normalized === 'ws') return 'webstorm';
-  if (normalized === 'intellij' || normalized === 'intelij' || normalized === 'idea') return 'intellij';
-  throw new Error(`Unknown IDE: ${value}. Choose ${IDE_NAMES.join(', ')}.`);
+  if ((IDE_NAMES as readonly string[]).includes(normalized)) return normalized as IdeName;
+  if (Object.hasOwn(IDE_ALIASES, normalized)) return IDE_ALIASES[normalized] as IdeName;
+  throw new Error(`Unknown IDE: ${value}. Choose from ${IDE_NAMES.join(', ')}.`);
 }
 
 /**

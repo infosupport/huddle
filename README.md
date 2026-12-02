@@ -236,7 +236,7 @@ and Copilot CLIs without waiting for a new Huddle release.
 - `huddle images status` shows which images are present; the build log is in
   `~/.huddle/images/build.log`.
 - `huddle images build --refresh` rebuilds everything with the newest tools
-  (`--ide <vscode|intellij|rider|webstorm>` limits it to one IDE).
+  (`--ide <vscode|rider|intellij|webstorm>` limits it to one IDE).
 
 The images are tagged `localhost/huddle/base-devimage[-<ide>]:<channel>` (`latest`, or
 `experiment-<nr>` while an experiment is active). The Dockerfiles ship with the CLI;

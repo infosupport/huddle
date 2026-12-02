@@ -15,7 +15,7 @@ import { resolveImages } from './images';
 import { buildImages, printStatus } from './base-images';
 import { imageTag, readConfig } from './config';
 import { runConfig } from './config-command';
-import { IDE_NAMES, IdeName, resolveDefaultIde } from './ide';
+import { parseIde, resolveDefaultIde } from './ide';
 import { resolveRuntime } from './runtime';
 import { cliVersion } from './self-update';
 import { dim } from './utils';
@@ -142,7 +142,7 @@ Usage:
   huddle config [list]               Show your Huddle settings (~/.huddle/config.json)
   huddle config get <key>            Print one setting
   huddle config set <key> <value>    Change a setting, e.g. huddle config set default-ide vscode
-                                     (same settings as the portal's Settings page)
+                                     (default-ide; also on the portal's Settings page)
   huddle config unset <key>          Back to the built-in default
   huddle migrate [folder]            Wire an existing docker-compose devcontainer
                                      behind Huddle by generating an override file
@@ -344,12 +344,10 @@ async function main(): Promise<void> {
     // The background build from `huddle init` passes the channel tag explicitly.
     const tag = process.env.HUDDLE_IMAGES_TAG?.trim() || imageTag();
     if (subCmd === 'build') {
-      const ide = flagString(flags, 'ide');
-      if (ide !== undefined && !(IDE_NAMES as readonly string[]).includes(ide)) {
-        console.error(`Unknown IDE: ${ide} (choose from ${IDE_NAMES.join(', ')})`);
-        process.exit(1);
-      }
-      const ok = buildImages({ rt, tag, ides: ide ? [ide as IdeName] : undefined, refresh: flagBool(flags, 'refresh') });
+      // Same names and aliases as `huddle start --ide`; an unknown IDE throws.
+      const ideFlag = flagString(flags, 'ide');
+      const ide = ideFlag !== undefined ? parseIde(ideFlag) : undefined;
+      const ok = buildImages({ rt, tag, ides: ide ? [ide] : undefined, refresh: flagBool(flags, 'refresh') });
       if (!ok) process.exit(1);
     } else if (subCmd === 'status') {
       printStatus(rt, tag);

@@ -13,3 +13,8 @@ export const BUILTIN_DEFAULT_IDE: IdeName = 'intellij';
 export function isIdeName(value: unknown): value is IdeName {
   return typeof value === 'string' && (IDE_NAMES as readonly string[]).includes(value);
 }
+
+/** What POST /api/settings accepts as defaultIde: a known IDE, or '' to clear it. */
+export function isDefaultIdeInput(value: unknown): value is IdeName | '' {
+  return value === '' || isIdeName(value);
+}

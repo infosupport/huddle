@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseIde, resolveDefaultIde } from '../src/ide';
+import { IDE_NAMES, parseIde, resolveDefaultIde } from '../src/ide';
 import { SETTINGS } from '../src/config-command';
 
 describe('resolveDefaultIde', () => {
@@ -27,6 +27,10 @@ describe('parseIde', () => {
     ['Rider', 'rider'],
   ])('maps %s to %s', (input, expected) => {
     expect(parseIde(input)).toBe(expected);
+  });
+
+  it.each(IDE_NAMES)('accepts every listed IDE by its own name: %s', (ide) => {
+    expect(parseIde(ide)).toBe(ide);
   });
 
   it('rejects an unknown IDE with the valid choices', () => {

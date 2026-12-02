@@ -65,7 +65,7 @@ import {
   execInContainer,
   type StartParams,
 } from './docker';
-import { IDE_NAMES, isIdeName, type IdeName } from './ide';
+import { IDE_NAMES, isIdeName, isDefaultIdeInput, type IdeName } from './ide';
 import { grantSudo, revokeSudo } from './sudo-grant';
 import { prepareSshLink, removeSshRelay, SshLinkError } from './ssh-link';
 import {
@@ -1450,7 +1450,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
         return reply.code(400).send({ error: 'hostAgentLogs must be true or false' });
       }
       // An empty string clears the setting (back to the built-in default).
-      if (defaultIde !== undefined && defaultIde !== '' && !isIdeName(defaultIde)) {
+      if (defaultIde !== undefined && !isDefaultIdeInput(defaultIde)) {
         return reply.code(400).send({ error: `defaultIde must be one of ${IDE_NAMES.join(', ')}` });
       }
       let restartRequired = false;
@@ -1462,7 +1462,7 @@ export async function createApiServer(): Promise<FastifyInstance> {
       }
       // Read at container-create time like the limits, so no restart either.
       if (defaultIde !== undefined) {
-        persisted = setDefaultIde(defaultIde as IdeName | '') && persisted;
+        persisted = setDefaultIde(defaultIde) && persisted;
       }
       // Folder paths are written into the mounted CLI config. They only take
       // effect after the CLI re-mounts them, so signal that a restart is needed.

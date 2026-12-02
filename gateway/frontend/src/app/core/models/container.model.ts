@@ -36,12 +36,12 @@ export interface DockerImage {
   ide?: IdeName;
 }
 
-export type IdeName = 'vscode' | 'rider' | 'intellij' | 'webstorm';
-
 /** The IDEs a devcontainer can be started with, most widely used first (same order as the CLI). */
-export const IDE_OPTIONS: readonly { value: IdeName; label: string }[] = [
+export const IDE_OPTIONS = [
   { value: 'vscode', label: 'VS Code' },
   { value: 'rider', label: 'Rider' },
   { value: 'intellij', label: 'IntelliJ IDEA' },
   { value: 'webstorm', label: 'WebStorm' },
-];
+] as const;
+
+export type IdeName = typeof IDE_OPTIONS[number]['value'];
