@@ -50,6 +50,9 @@ export class StartContainerModalComponent {
 
   images: DockerImage[] = [];
   baseImage = '';
+  // True until the default image of the current IDE is known, so the list says
+  // "Loading" instead of "No images available".
+  imagesLoading = false;
   selectedImage = '';
   // Sentinel option value for a free-text image reference.
   readonly CUSTOM_IMAGE = '__custom__';
@@ -92,6 +95,7 @@ export class StartContainerModalComponent {
 
   onOpen(): void {
     this.opening++;
+    this.clearImages();
     this.selectedImage = '';
     this.ide = 'intellij';
     this.ideTouched = false;
@@ -138,6 +142,14 @@ export class StartContainerModalComponent {
     this.loadImagesForIde();
   }
 
+  // The images of the previous opening or IDE are not offered while the new
+  // ones load: they may belong to another IDE than the one shown.
+  private clearImages(): void {
+    this.images = [];
+    this.baseImage = '';
+    this.imagesLoading = true;
+  }
+
   // A response for an IDE the user has since switched away from, or for an
   // earlier opening of the dialog, is dropped, so a slow earlier request cannot
   // overwrite the images of the current IDE.
@@ -145,14 +157,20 @@ export class StartContainerModalComponent {
     const ide = this.ide;
     const opening = this.opening;
     const current = () => ide === this.ide && opening === this.opening;
+    this.clearImages();
     this.api.getImages(ide).subscribe({ next: imgs => { if (current()) this.images = imgs; }, error: () => {} });
     this.api.getBaseImage(ide).subscribe({
       next: b => {
         if (!current()) return;
         this.baseImage = b.imageName;
+        this.imagesLoading = false;
         if (!this.selectedImage) this.selectedImage = b.imageName;
       },
-      error: () => { if (current()) this.baseImage = ''; }
+      error: () => {
+        if (!current()) return;
+        this.baseImage = '';
+        this.imagesLoading = false;
+      }
     });
   }
 

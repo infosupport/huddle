@@ -88,4 +88,46 @@ describe('StartContainerModal', () => {
     expect(c.baseImage).toBe('huddle-vscode');
     expect(c.selectedImage).toBe('huddle-vscode');
   });
+
+  it('does not offer the images of an earlier opening while the new ones load', () => {
+    const bases: Subject<{ imageName: string }>[] = [];
+    api.getImages = vi.fn(() => of([{ name: 'vscode-snapshot' }]));
+    api.getBaseImage = vi.fn(() => { const s = new Subject<{ imageName: string }>(); bases.push(s); return s; });
+    const { fixture, c } = open();
+    settings[0].next({ defaultIde: 'vscode' });
+    bases[0].next({ imageName: 'huddle-vscode' });
+    expect(c.imagesLoading).toBe(false);
+    modal.closeStart();
+    fixture.detectChanges();
+
+    modal.openStart();
+    fixture.detectChanges();
+
+    expect(c.images).toEqual([]);
+    expect(c.baseImage).toBe('');
+    expect(c.imagesLoading).toBe(true);
+
+    settings[1].next({ defaultIde: 'vscode' });
+    bases[1].next({ imageName: 'huddle-vscode' });
+    expect(c.imagesLoading).toBe(false);
+    expect(c.baseImage).toBe('huddle-vscode');
+  });
+
+  it('does not offer the images of the previous IDE while the new ones load', () => {
+    const bases: Subject<{ imageName: string }>[] = [];
+    api.getImages = vi.fn((ide: string) => of([{ name: `${ide}-snapshot` }]));
+    api.getBaseImage = vi.fn(() => { const s = new Subject<{ imageName: string }>(); bases.push(s); return s; });
+    const { c } = open();
+    settings[0].next({ defaultIde: 'vscode' });
+    bases[0].next({ imageName: 'huddle-vscode' });
+
+    c.ide = 'rider';
+    c.onIdeChange();
+    expect(c.baseImage).toBe('');
+    expect(c.imagesLoading).toBe(true);
+
+    bases[1].error(new Error('gateway unreachable'));
+    expect(c.imagesLoading).toBe(false);
+    expect(c.images).toEqual([{ name: 'rider-snapshot' }]);
+  });
 });

@@ -25,7 +25,9 @@
               <option [value]="img.name">[Snapshot] {{ img.name }} ({{ img.size | fmtBytes }})</option>
             }
           }
-          @if (!baseImage && images.length === 0) {
+          @if (imagesLoading) {
+            <option value="">Loading images…</option>
+          } @else if (!baseImage && images.length === 0) {
             <option value="">No images available for this IDE</option>
           }
           <option [value]="CUSTOM_IMAGE">Custom image…</option>
