@@ -91,6 +91,7 @@ export class StartContainerModalComponent {
   }
 
   onOpen(): void {
+    this.opening++;
     this.selectedImage = '';
     this.ide = 'intellij';
     this.ideTouched = false;
@@ -118,7 +119,7 @@ export class StartContainerModalComponent {
   // An answer that arrives after the dialog was closed and opened again is
   // dropped: that opening asked for the setting itself.
   private applyDefaultIde(): void {
-    const opening = ++this.opening;
+    const opening = this.opening;
     this.api.getSettings().subscribe({
       next: (s) => {
         if (opening !== this.opening || this.ideTouched) return; // the user picked one; onIdeChange loaded its images
@@ -137,18 +138,21 @@ export class StartContainerModalComponent {
     this.loadImagesForIde();
   }
 
-  // A response for an IDE the user has since switched away from is dropped, so
-  // a slow earlier request cannot overwrite the images of the current IDE.
+  // A response for an IDE the user has since switched away from, or for an
+  // earlier opening of the dialog, is dropped, so a slow earlier request cannot
+  // overwrite the images of the current IDE.
   private loadImagesForIde(): void {
     const ide = this.ide;
-    this.api.getImages(ide).subscribe({ next: imgs => { if (ide === this.ide) this.images = imgs; }, error: () => {} });
+    const opening = this.opening;
+    const current = () => ide === this.ide && opening === this.opening;
+    this.api.getImages(ide).subscribe({ next: imgs => { if (current()) this.images = imgs; }, error: () => {} });
     this.api.getBaseImage(ide).subscribe({
       next: b => {
-        if (ide !== this.ide) return;
+        if (!current()) return;
         this.baseImage = b.imageName;
         if (!this.selectedImage) this.selectedImage = b.imageName;
       },
-      error: () => { if (ide === this.ide) this.baseImage = ''; }
+      error: () => { if (current()) this.baseImage = ''; }
     });
   }
 

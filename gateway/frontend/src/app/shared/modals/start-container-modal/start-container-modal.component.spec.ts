@@ -63,4 +63,29 @@ describe('StartContainerModal', () => {
     expect(c.ide).toBe('vscode');
     expect(c.baseImage).toBe('huddle-vscode');
   });
+
+  it('ignores the images of an earlier opening of the dialog', () => {
+    const images: Subject<any[]>[] = [];
+    const bases: Subject<{ imageName: string }>[] = [];
+    api.getImages = vi.fn(() => { const s = new Subject<any[]>(); images.push(s); return s; });
+    api.getBaseImage = vi.fn(() => { const s = new Subject<{ imageName: string }>(); bases.push(s); return s; });
+    const { fixture, c } = open();
+    settings[0].next({ defaultIde: 'vscode' });
+    modal.closeStart();
+    fixture.detectChanges();
+    modal.openStart();
+    fixture.detectChanges();
+    settings[1].next({ defaultIde: 'vscode' });
+    expect(bases.length).toBe(2);
+
+    images[1].next([{ name: 'new-image' }]);
+    bases[1].next({ imageName: 'huddle-vscode' });
+    // The first opening's answers, for the same IDE, arrive last.
+    images[0].next([{ name: 'old-image' }]);
+    bases[0].error(new Error('gateway unreachable'));
+
+    expect(c.images).toEqual([{ name: 'new-image' }]);
+    expect(c.baseImage).toBe('huddle-vscode');
+    expect(c.selectedImage).toBe('huddle-vscode');
+  });
 });
