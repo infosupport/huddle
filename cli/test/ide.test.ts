@@ -7,7 +7,7 @@ describe('resolveDefaultIde', () => {
     expect(resolveDefaultIde({})).toBe('intellij');
   });
 
-  it.each(['vscode', 'rider', 'intellij', 'webstorm'])('uses the configured %s', (ide) => {
+  it.each(['vscode', 'rider', 'intellij', 'webstorm', 'cli'])('uses the configured %s', (ide) => {
     expect(resolveDefaultIde({ defaultIde: ide })).toBe(ide);
   });
 
@@ -25,6 +25,9 @@ describe('parseIde', () => {
     ['code', 'vscode'],
     ['ws', 'webstorm'],
     ['Rider', 'rider'],
+    ['CLI', 'cli'],
+    ['terminal', 'cli'],
+    ['shell', 'cli'],
   ])('maps %s to %s', (input, expected) => {
     expect(parseIde(input)).toBe(expected);
   });

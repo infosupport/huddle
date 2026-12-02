@@ -31,7 +31,7 @@ npm install -g @infosupport/huddle-cli
 huddle init            # portal → http://localhost:3000
 
 # 3 — launch a devcontainer from your project directory
-huddle                 # IntelliJ (default) · --ide vscode · --ide rider · --ide webstorm
+huddle                 # IntelliJ (default) · --ide vscode · --ide rider · --ide webstorm · --ide cli
 ```
 
 Open **http://localhost:3000** to approve firewall requests, manage Docker access and watch the network log. Full walkthrough — Rancher Desktop, runtimes, prebuilt base images, opening in your IDE — is in **[Getting Started](#getting-started)** below.
@@ -236,7 +236,7 @@ and Copilot CLIs without waiting for a new Huddle release.
 - `huddle images status` shows which images are present; the build log is in
   `~/.huddle/images/build.log`.
 - `huddle images build --refresh` rebuilds everything with the newest tools
-  (`--ide <vscode|rider|intellij|webstorm>` limits it to one IDE).
+  (`--ide <vscode|rider|intellij|webstorm|cli>` limits it to one IDE).
 
 The images are tagged `localhost/huddle/base-devimage[-<ide>]:<channel>` (`latest`, or
 `experiment-<nr>` while an experiment is active). The Dockerfiles ship with the CLI;
@@ -262,6 +262,7 @@ From a project directory you start a devcontainer with a single command:
 huddle                            # IntelliJ (default), current directory
 huddle --ide rider                # Rider
 huddle --ide vscode               # VS Code
+huddle --ide cli                  # no IDE: prints a docker exec command for a shell inside
 huddle ./my-project               # a different directory
 huddle --ide vscode ./my-project
 ```

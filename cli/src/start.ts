@@ -6,6 +6,7 @@ import { findImageConfigs, writeAttachedContainerConfig } from './vscode';
 import { ensureImageForStart } from './base-images';
 import { resolveRuntime } from './runtime';
 import { IdeName, parseIde } from './ide';
+import { shellCommand } from './shell-command';
 
 export interface StartOptions {
   ide: string;
@@ -128,6 +129,16 @@ export async function runStart(opts: StartOptions): Promise<void> {
     return;
   }
 
+  if (ide === 'cli') {
+    const workdir = cliWorkdir(result.containerWorkspace ?? containerWorkspacePath(workspaceDir, containerName), {
+      empty: opts.empty,
+      workspaceRoot,
+      mountTargets: resolvedMounts?.map((m) => m.containerPath),
+    });
+    console.log(`Open a shell: ${cyan(shellCommand(rt ?? 'docker', result.containerName, workdir))}`);
+    return;
+  }
+
   await tryPrintSshLink(result.containerName);
 }
 
@@ -159,6 +170,25 @@ function configureVscodeAttach(containerName: string, containerWorkspace: string
   for (const file of findImageConfigs(imageName)) {
     console.log(yellow(`! Image-level config still present: ${file} (applies to every container from this image; consider deleting it)`));
   }
+}
+
+/**
+ * The folder to start the `--ide cli` shell in, or undefined when it may not
+ * exist yet. A mount target exists from the start (and so does every folder
+ * above it); any other workspace is made by the config script, which may still
+ * be running when the command prints: an empty container's, or a --workspace-root
+ * that is neither a mount target nor above one.
+ */
+export function cliWorkdir(
+  containerWorkspace: string,
+  opts: { empty: boolean; workspaceRoot?: string; mountTargets?: string[] },
+): string | undefined {
+  if (opts.empty) return undefined;
+  if (opts.workspaceRoot && opts.mountTargets) {
+    const root = containerWorkspace.replace(/\/+$/, '');
+    if (!opts.mountTargets.some((t) => t === root || t.startsWith(`${root}/`))) return undefined;
+  }
+  return containerWorkspace;
 }
 
 /** Mirrors the gateway's containerWorkspacePath() for gateways that predate it. */

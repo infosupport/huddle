@@ -23,6 +23,8 @@ interface DetailData {
   globalRules: Rule[];
   huddleInNetwork?: boolean;
   airlocked?: boolean;
+  /** Only for a `cli` devcontainer: the command that opens a shell in it. */
+  shellCommand?: string;
 }
 
 type DetailTab = 'firewall' | 'docker' | 'noot' | 'terminal';

@@ -48,6 +48,7 @@ export async function prepareSshLink(name: string): Promise<string> {
   if (!projectPath) throw new SshLinkError(404, 'workspace path label not found');
   const ide = labels['com.devcontainer.ide'];
   if (ide === 'vscode') throw new SshLinkError(404, 'The SSH link opens a JetBrains IDE; this is a VS Code devcontainer');
+  if (ide === 'cli') throw new SshLinkError(404, 'The SSH link opens a JetBrains IDE; this is a CLI devcontainer');
   if (!inspect?.State?.Running) throw new SshLinkError(409, 'Container is not running');
 
   const { publicKey } = await onHost<{ publicKey: string }>('ssh.key', {});

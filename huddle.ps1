@@ -16,6 +16,8 @@ $IDE_DEFS = @(
     [PSCustomObject]@{ Key = 'rider';    Display = 'Rider';    Backend = 'Rider';    Image = 'localhost/huddle/base-devimage-rider';    Folder = 'base-devimage-rider' }
     [PSCustomObject]@{ Key = 'intellij'; Display = 'IntelliJ'; Backend = 'IntelliJ'; Image = 'localhost/huddle/base-devimage-intellij'; Folder = 'base-devimage-intellij' }
     [PSCustomObject]@{ Key = 'webstorm'; Display = 'WebStorm'; Backend = 'WebStorm'; Image = 'localhost/huddle/base-devimage-webstorm'; Folder = 'base-devimage-webstorm' }
+    # Geen IDE: je werkt in een shell in de container.
+    [PSCustomObject]@{ Key = 'cli';      Display = 'CLI';      Backend = 'CLI';      Image = 'localhost/huddle/base-devimage-cli';      Folder = 'base-devimage-cli' }
 )
 
 $TempDir = if ($env:TEMP) { $env:TEMP } elseif ($env:TMPDIR) { $env:TMPDIR.TrimEnd('/') } else { '/tmp' }
@@ -389,6 +391,12 @@ function Start-Devcontainer {
     } catch {
         Write-Host "  [FAIL] Aanmaken mislukt: $_" -ForegroundColor Red
         Write-Host "  Zorg dat Huddle draait (optie 4 om te herstarten)." -ForegroundColor Yellow
+        return
+    }
+
+    if ($ide.Key -eq 'cli') {
+        # bash als de image het heeft, anders sh (een Alpine-image heeft vaak geen bash).
+        Write-Host ("  Open een shell: $RUNTIME exec -it -u vscode -w '$containerWorkspace' $containerName " + 'sh -c "command -v bash >/dev/null && exec bash || exec sh"') -ForegroundColor Cyan
         return
     }
 

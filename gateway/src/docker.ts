@@ -31,7 +31,7 @@ const SOCKET_DIR = '/tmp/dc-sockets';
 // devcontainer is then not allowed to access it. `label=disable` on the
 // devcontainer lifts that confinement so DOCKER_HOST/the socket work.
 // (Docker/Docker Desktop do not need this.)
-const CONTAINER_RUNTIME = process.env.HUDDLE_RUNTIME ?? 'docker';
+export const CONTAINER_RUNTIME = process.env.HUDDLE_RUNTIME ?? 'docker';
 const RUNTIME_SECURITY_OPT: string[] = CONTAINER_RUNTIME === 'podman' ? ['label=disable'] : [];
 
 // ── IP → container name cache (used by proxy) ────────────────────────────────
@@ -293,7 +293,7 @@ export async function listSnapshotImages(ide?: IdeName): Promise<SnapshotImage[]
 
 // Read the IDE that a running container is configured for, by parsing the JB
 // devcontainer model label (`customizations.jetbrains.backend`).
-function ideFromContainerLabels(labels: Record<string, string> | undefined): IdeName | undefined {
+export function ideFromContainerLabels(labels: Record<string, string> | undefined): IdeName | undefined {
   const raw = labels?.['com.intellij.devcontainer.model'];
   if (!raw) return undefined;
   try {
@@ -301,6 +301,8 @@ function ideFromContainerLabels(labels: Record<string, string> | undefined): Ide
     if (backend === 'Rider') return 'rider';
     if (backend === 'IntelliJ') return 'intellij';
     if (backend === 'WebStorm') return 'webstorm';
+    if (backend === 'VSCode') return 'vscode';
+    if (backend === 'CLI') return 'cli';
   } catch { /* fallthrough */ }
   return undefined;
 }
@@ -467,7 +469,9 @@ export async function commitContainer(containerId: string, imageName: string): P
   const [repo, tag = 'latest'] = imageName.split(':');
   // Inherit the IDE label from the source container so the snapshot is filterable per IDE.
   const inspect = await inspectContainer(containerId);
-  const sourceIde = ideFromContainerLabels(inspect?.Config?.Labels);
+  const containerLabels: Record<string, string> | undefined = inspect?.Config?.Labels;
+  const labelIde = containerLabels?.['com.devcontainer.ide'];
+  const sourceIde = isIdeName(labelIde) ? labelIde : ideFromContainerLabels(containerLabels);
   const labels: Record<string, string> = {
     'com.devcontainer.snapshot': 'true',
     'com.devcontainer.source': containerId,
@@ -1280,16 +1284,33 @@ function parseCpuQuota(s: string): number {
   return Math.floor(n * 100000);
 }
 
+/**
+ * What a devcontainer of `ide` gets. `jetbrains`: the JB host-config, the
+ * RemoteDev distro volume and the remote-dev-server launch; VS Code installs its
+ * own backend (VS Code Server) on attach and `cli` has no IDE at all, so both get
+ * the VS Code config script instead. `backend`: the value of the JB model label,
+ * which ideFromContainerLabels() reads back.
+ */
+export function ideSetup(ide: IdeName): { jetbrains: boolean; backend: string } {
+  switch (ide) {
+    case 'vscode': return { jetbrains: false, backend: 'VSCode' };
+    case 'cli': return { jetbrains: false, backend: 'CLI' };
+    case 'rider': return { jetbrains: true, backend: 'Rider' };
+    case 'webstorm': return { jetbrains: true, backend: 'WebStorm' };
+    case 'intellij': return { jetbrains: true, backend: 'IntelliJ' };
+    // Only reachable past the type system (a cast, or config read as IdeName):
+    // refuse it here, before anything is created.
+    default: throw new Error(`Unknown IDE '${String(ide)}'. Choose from ${IDE_NAMES.join(', ')}.`);
+  }
+}
+
 export async function createAndStartContainer(params: StartParams): Promise<string> {
   const { imageName, workspaceDir, mounts: mountParams, containerName, containerWorkspace, presentableName } = params;
   const ideName = params.ideName ?? 'intellij';
   const empty = params.empty === true;
   const isMultiMount = !empty && !!mountParams?.length;
-  // VS Code installs its own backend (VS Code Server) on attach: no JB host-config,
-  // no RemoteDev distro volume, no remote-dev-server launch.
-  const isVscode = ideName === 'vscode';
+  const { jetbrains, backend } = ideSetup(ideName);
   const devcontainerId = crypto.randomUUID().replace(/-/g, '');
-  const backend = ideName === 'rider' ? 'Rider' : ideName === 'webstorm' ? 'WebStorm' : isVscode ? 'VSCode' : 'IntelliJ';
   const modelJson = `{"customizations":{"jetbrains":{"backend":"${backend}"}}}`;
   const metadataJson = '[{"remoteUser":"vscode"}]';
 
@@ -1372,7 +1393,7 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
     // Using Java is not limited to JetBrains products (and vice versa) so we define
     // JAVA_TOOL_OPTIONS regardless of which IDE is selected.
     `JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS}`,
-    ...(isVscode ? [] : [
+    ...(!jetbrains ? [] : [
       'DEVCONTAINER_CONFIG_PATH=/.jbdevcontainer/config/JetBrains/host-config.json',
       'XDG_DATA_HOME=/.jbdevcontainer/data',
     ]),
@@ -1409,7 +1430,7 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   // The RemoteDev distro volume is JB-only; VS Code does not need it.
   const mounts = [
     ...folderMounts,
-    ...(isVscode ? [] : [{
+    ...(!jetbrains ? [] : [{
       Type: 'volume',
       Source: 'jb_devcontainers_shared_volume',
       Target: '/.jbdevcontainer/JetBrains/RemoteDev/dist',
@@ -1477,9 +1498,9 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   // Host end of the dc-net bridge: the firewall in the config script must keep it
   // out of the subnet exemption (see ipv4Gateways).
   const gateways = await getNetworkGateways(netName);
-  const script = isVscode
-    ? buildVscodeConfigScript(containerWorkspace, containerName, getCaCertPem(), seedScript, gateways)
-    : buildJbConfigScript(containerWorkspace, containerName, ideName, getCaCertPem(), seedScript, gateways);
+  const script = jetbrains
+    ? buildJbConfigScript(containerWorkspace, containerName, ideName, getCaCertPem(), seedScript, gateways)
+    : buildVscodeConfigScript(containerWorkspace, containerName, getCaCertPem(), seedScript, gateways);
   const execCreate = await dockerRequest('POST', `/containers/${id}/exec`, {
     User: 'root',
     Cmd: ['sh', '-c', 'exec > /tmp/huddle-prepare.stdout.log 2> /tmp/huddle-prepare.stderr.log \n\n ' + script],

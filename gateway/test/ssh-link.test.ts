@@ -46,6 +46,12 @@ describe('prepareSshLink', () => {
     expect(pipe.call).toHaveBeenCalledWith('ssh.host', { alias: 'dc.huddle', port: 2200, user: 'vscode', hostKey: KEY.split(' ').slice(0, 2).join(' ') });
   });
 
+  it('refuses a cli devcontainer before it reserves a port', async () => {
+    docker.inspectContainer.mockResolvedValue({ Id: 'abcdef123456', State: { Running: true }, Config: { Labels: { 'com.intellij.devcontainer.workspace.path': '/w', 'com.devcontainer.ide': 'cli' }, Env: [] } });
+    await expect(prepareSshLink('dc')).rejects.toThrow(/CLI devcontainer/);
+    expect(ports.has('dc')).toBe(false);
+  });
+
   it('gives back a port it reserved when a later step fails', async () => {
     docker.execInContainer.mockResolvedValue({ exitCode: 5 });
     await expect(prepareSshLink('dc')).rejects.toThrow(/sshd did not start/);

@@ -63,8 +63,10 @@ import {
   cleanupContainerNetwork,
   resolveContainerByIp,
   execInContainer,
+  CONTAINER_RUNTIME,
   type StartParams,
 } from './docker';
+import { cliShellCommand } from './shell-command';
 import { IDE_NAMES, isIdeName, isDefaultIdeInput, type IdeName } from './ide';
 import { grantSudo, revokeSudo } from './sudo-grant';
 import { prepareSshLink, removeSshRelay, SshLinkError } from './ssh-link';
@@ -852,7 +854,10 @@ export async function createApiServer(): Promise<FastifyInstance> {
         getHuddleNetworks(),
       ]);
       const huddleInNetwork = huddleNets.has(`dc-net-${req.params.name}`);
-      return { inspect, rules, globalRules, huddleInNetwork, airlocked: getAirlocked(req.params.name) };
+      // For a `cli` devcontainer: the command that opens a shell in it, with the
+      // engine Huddle runs on (the portal cannot tell docker from podman).
+      const shellCommand = cliShellCommand(CONTAINER_RUNTIME, req.params.name, inspect?.Config?.Labels);
+      return { inspect, rules, globalRules, huddleInNetwork, airlocked: getAirlocked(req.params.name), shellCommand };
     } catch (err: any) {
       return reply.code(404).send({ error: err.message });
     }

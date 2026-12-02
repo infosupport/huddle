@@ -195,8 +195,10 @@ Init options:
                                      (same as "huddle experiment use <nr>")
 
 Start options:
-  --ide <vscode|rider|intellij|webstorm> IDE (default: the default-ide setting,
-                                     which is intellij unless changed)
+  --ide <vscode|rider|intellij|webstorm|cli>
+                                     IDE (default: the default-ide setting, which is
+                                     intellij unless changed); cli: no IDE, work in a
+                                     shell inside the container
   --workspace <path>                 Workspace directory (default: current directory)
   --mount <host>=<container>         Mount a host folder at an absolute container path, e.g.
                                      C:/projects/my-repo/backend=/workspace/backend

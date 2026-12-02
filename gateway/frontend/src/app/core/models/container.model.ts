@@ -25,6 +25,8 @@ export interface ContainerDetail extends Container {
   globalRules: Rule[];
   grant?: Grant;
   huddleInNetwork?: boolean;
+  /** Only for a `cli` devcontainer: the command that opens a shell in it. */
+  shellCommand?: string;
 }
 
 export interface DockerImage {
@@ -42,6 +44,8 @@ export const IDE_OPTIONS = [
   { value: 'rider', label: 'Rider' },
   { value: 'intellij', label: 'IntelliJ IDEA' },
   { value: 'webstorm', label: 'WebStorm' },
+  // No IDE backend: you work in a terminal inside the container.
+  { value: 'cli', label: 'CLI (no IDE)' },
 ] as const;
 
 export type IdeName = typeof IDE_OPTIONS[number]['value'];
