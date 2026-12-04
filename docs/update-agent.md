@@ -62,10 +62,10 @@ So the agent runs behind Huddle's firewall in CI too, with the Claude credential
 Setup:
 
 - **A GitHub App** for the pushes and comments. A push with the workflow's own `GITHUB_TOKEN` does not start CI again, so the fix would never be tested. Give the App the repository permissions *Contents: write*, *Pull requests: write*, *Issues: write* and *Actions: read* (failing job logs), and install it on this repository only. Do not give it *Workflows*: GitHub then refuses any push that edits `.github/workflows`, on top of the path guard. A token cannot be limited to `renovate/*` branches, so keep `main` protected; the CLI only ever pushes to the PR's own `renovate/*` branch.
+- **The repository secret `CLAUDE_CODE_OAUTH_TOKEN`** (from `claude setup-token`), shared with the other agents. It goes to the gateway, never into the container.
 - **An environment `update-agent`**, with deployment branches limited to the default branch, so a workflow on another branch cannot read its secrets. In it:
-  - secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; it goes to the gateway, never into the container),
-  - secret `UPDATE_AGENT_APP_PRIVATE_KEY` and variable `UPDATE_AGENT_APP_CLIENT_ID` for the App.
-- Optional repository variables: `UPDATE_AGENT_MAJORS` = `true` to include major updates (see [Rollout](#rollout)), and `UPDATE_AGENT_MODEL` to pin the Claude model.
+  - secret `UPDATE_AGENT_APP_PRIVATE_KEY` and variable `UPDATE_AGENT_APP_CLIENT_ID` for the App,
+  - optional variables `UPDATE_AGENT_MAJORS` = `true` to include major updates (see [Rollout](#rollout)), and `UPDATE_AGENT_MODEL` to pin the Claude model.
 
 The CLI mints the App's installation tokens itself, from `HUDDLE_GITHUB_APP_CLIENT_ID` and `HUDDLE_GITHUB_APP_PRIVATE_KEY`, scoped to this repository and the permissions above. A token lives one hour and an agent run can take longer, so it renews the token before it talks to GitHub again. Commits are authored by the App's bot account, and the comments link to the workflow run instead of naming a person.
 

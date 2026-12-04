@@ -2,9 +2,10 @@ name: Test agent
 # AI test agent (Huddle PDF part 2): attacks a throwaway Huddle built from the PR.
 # Public output is only the pass/fail line per area. Findings are encrypted before they
 # leave the agent's runner, and filed as a private vulnerability report by a separate job.
-# Secrets: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`). In the "security-report"
-# environment, with required reviewers: SECURITY_REPORT_AGE_IDENTITY, SECURITY_REPORT_APP_PRIVATE_KEY.
-# Variables: SECURITY_REPORT_AGE_RECIPIENT, SECURITY_REPORT_APP_CLIENT_ID.
+# Repository (shared with the other agents): secret CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`),
+#   variable AGE_ENCRYPTION_RECIPIENT.
+# Environment "security-report", with required reviewers: secrets AGE_ENCRYPTION_IDENTITY,
+#   SECURITY_REPORT_APP_PRIVATE_KEY; variable SECURITY_REPORT_APP_CLIENT_ID.
 # Setup, and why "security-report" must have required reviewers: docs/test-agent-ci.md.
 
 on:
@@ -110,7 +111,7 @@ jobs:
         id: result
         if: always()
         env:
-          AGE_RECIPIENT: ${{ vars.SECURITY_REPORT_AGE_RECIPIENT }}
+          AGE_RECIPIENT: ${{ vars.AGE_ENCRYPTION_RECIPIENT }}
           EXECUTION_FILE: ${{ steps.agent.outputs.execution_file }}
         run: |
           grep -xE "$REPORT_LINES" report.md > public.md || echo "The test agent wrote no valid report." > public.md
@@ -169,7 +170,7 @@ jobs:
       # are UNCLEAR (not verified, no severity), taken from the public report lines.
       - name: Report findings privately
         env:
-          AGE_IDENTITY: ${{ secrets.SECURITY_REPORT_AGE_IDENTITY }}
+          AGE_IDENTITY: ${{ secrets.AGE_ENCRYPTION_IDENTITY }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPORT: ${{ needs.test-agent.outputs.report }}
         run: |

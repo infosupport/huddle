@@ -2,10 +2,10 @@ name: Update agent
 # AI update agent (Huddle PDF part 2, agent 1) in CI: when Test fails on a Renovate PR, run
 # `huddle update-agent <pr>` on this runner. The agent itself runs inside a throwaway Huddle's
 # airlocked devcontainer, as it does on a developer's machine, so the firewall still applies.
-# Environment "update-agent" (deployment branches: the default branch only):
-#   secrets CLAUDE_CODE_OAUTH_TOKEN, UPDATE_AGENT_APP_PRIVATE_KEY; variable UPDATE_AGENT_APP_CLIENT_ID.
-# Optional repository variables: UPDATE_AGENT_MAJORS ('true' to include major updates),
-#   UPDATE_AGENT_MODEL (pins the Claude model).
+# Repository secret CLAUDE_CODE_OAUTH_TOKEN (shared with the other agents).
+# Environment "update-agent" (deployment branches: the default branch only): secret
+#   UPDATE_AGENT_APP_PRIVATE_KEY; variable UPDATE_AGENT_APP_CLIENT_ID; optional variables
+#   UPDATE_AGENT_MAJORS ('true' to include major updates), UPDATE_AGENT_MODEL (pins the Claude model).
 # Setup: docs/update-agent.md.
 
 on:

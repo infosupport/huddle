@@ -58,8 +58,8 @@ Sometimes the agent finds that a dependency issue reaches Huddle in a way the ad
 
 - The public comment shows only the headline and *needs a human deep-dive*, with "details sent to maintainers". It includes no usage, reachability or other details. That line does tell readers that something beyond the advisory was found; the design doc accepts this, since the patched version is in the same PR.
 - If the agent's `triage.json` fails the check but claims `beyondAdvisory`, the raw file is kept the same private way, and the comment says "unclear".
-- With `--out <dir>`, the full analysis goes to `<dir>/pr-<n>-private.md`. Without `--out`, a local run prints it in your terminal. In CI, the workflow encrypts it with age to `SECURITY_REPORT_AGE_RECIPIENT`, the test agent's key, together with that run's network log (the paths the agent fetched can point at the vector), and uploads only the encrypted files. It never prints the analysis, nor the agent's final answer, in the public Actions log.
-- A maintainer decrypts it with the `security-report` key, and decides whether it goes to the private security repository as a report. The agent never files an advisory itself.
+- With `--out <dir>`, the full analysis goes to `<dir>/pr-<n>-private.md`. Without `--out`, a local run prints it in your terminal. In CI, the workflow encrypts it with age to `AGE_ENCRYPTION_RECIPIENT`, the same key as the test agent's findings, together with that run's network log (the paths the agent fetched can point at the vector), and uploads only the encrypted files. It never prints the analysis, nor the agent's final answer, in the public Actions log.
+- A maintainer decrypts it with the private key (`AGE_ENCRYPTION_IDENTITY`), and decides whether it goes to the private security repository as a report. The agent never files an advisory itself.
 
 The update itself usually still merges normally: the PR is the fix.
 
@@ -77,9 +77,9 @@ The update itself usually still merges normally: the PR is the fix.
 
 Setup:
 
-- **An environment `triage-agent`**, with deployment branches limited to the default branch, holding the secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`; it goes to the gateway, never into the container).
-- **The repository variable `SECURITY_REPORT_AGE_RECIPIENT`**, which the test agent already uses (see [test agent in CI](test-agent-ci.md)). Without it, a private analysis is dropped with a warning.
-- Optional repository variable `TRIAGE_AGENT_MODEL` to pin the Claude model.
+- **The repository secret `CLAUDE_CODE_OAUTH_TOKEN`** (from `claude setup-token`), shared with the other agents. It goes to the gateway, never into the container.
+- **The repository variable `AGE_ENCRYPTION_RECIPIENT`**, which the test agent already uses (see [test agent in CI](test-agent-ci.md)). Without it, a private analysis is dropped with a warning.
+- **An environment `triage-agent`**, with deployment branches limited to the default branch, with the optional variable `TRIAGE_AGENT_MODEL` to pin the Claude model.
 
 No GitHub App is needed: a comment does not have to start CI, so the job's own `GITHUB_TOKEN` posts it, as `github-actions[bot]`.
 

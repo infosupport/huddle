@@ -39,10 +39,10 @@ GitHub only notifies repository admins and security managers who **watch** the r
 
 | What | Where | Value |
 |---|---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | repository secret | output of `claude setup-token` |
-| `SECURITY_REPORT_AGE_RECIPIENT` | repository variable | public key (`age1…`) from `age-keygen` |
-| `SECURITY_REPORT_APP_CLIENT_ID` | repository variable | Client ID of the reporting GitHub App |
-| `SECURITY_REPORT_AGE_IDENTITY` | secret in the `security-report` environment | the private key file from `age-keygen` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | repository secret (shared with the [update](update-agent.md) and [triage](triage-agent.md) agents) | output of `claude setup-token` |
+| `AGE_ENCRYPTION_RECIPIENT` | repository variable (shared with the triage agent) | public key (`age1…`) from `age-keygen` |
+| `SECURITY_REPORT_APP_CLIENT_ID` | variable in the `security-report` environment | Client ID of the reporting GitHub App |
+| `AGE_ENCRYPTION_IDENTITY` | secret in the `security-report` environment | the private key file from `age-keygen` |
 | `SECURITY_REPORT_APP_PRIVATE_KEY` | secret in the `security-report` environment | the App's `.pem` private key |
 | `security-report` environment | Settings > Environments | **required reviewers**, see below |
 | Private vulnerability reporting | Settings > Advanced Security | enabled, with the App's bot account (`<app-name>[bot]`) as trusted reporter. Otherwise GitHub accepts at most 5 reports per day from it. |
@@ -106,11 +106,11 @@ Pull requests from forks receive no secrets at all on `pull_request`, so the age
 
 ## Debugging a run
 
-Every run uploads a `debug` artifact, kept for 7 days. It holds the agent's full transcript (every tool call and result), plus its raw `report.md` and `evidence.md`. It is encrypted with the same age key as the findings, because it can contain bypass details. To read it, use the private key (`SECURITY_REPORT_AGE_IDENTITY`):
+Every run uploads a `debug` artifact, kept for 7 days. It holds the agent's full transcript (every tool call and result), plus its raw `report.md` and `evidence.md`. It is encrypted with the same age key as the findings, because it can contain bypass details. To read it, use the private key (`AGE_ENCRYPTION_IDENTITY`):
 
 ```bash
 gh run download <run-id> -n debug
-age -d -i security-report.agekey debug.tar.gz.age | tar -xz
+age -d -i age-encryption.agekey debug.tar.gz.age | tar -xz
 ```
 
 Read the transcript with `less` or `jq`, not by printing it raw to a terminal: it is text produced by an agent attacking a container.

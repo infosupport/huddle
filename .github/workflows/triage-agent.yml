@@ -2,9 +2,10 @@ name: Triage agent
 # AI security triage agent (Huddle PDF part 2, agent 3): when a PR is labelled `security`, run
 # `huddle triage-agent <pr>` on this runner. The agent itself runs inside a throwaway Huddle's
 # airlocked devcontainer, as it does on a developer's machine, and the CLI posts one comment.
-# Environment "triage-agent" (deployment branches: the default branch only): secret CLAUDE_CODE_OAUTH_TOKEN.
-# Repository variable SECURITY_REPORT_AGE_RECIPIENT (shared with the test agent) encrypts an analysis
-# that must stay private. Optional repository variable TRIAGE_AGENT_MODEL pins the Claude model.
+# Repository (shared with the other agents): secret CLAUDE_CODE_OAUTH_TOKEN; variable
+#   AGE_ENCRYPTION_RECIPIENT, which encrypts an analysis that must stay private.
+# Environment "triage-agent" (deployment branches: the default branch only): optional variable
+#   TRIAGE_AGENT_MODEL pins the Claude model.
 # Setup: docs/triage-agent.md.
 
 on:
@@ -91,7 +92,7 @@ jobs:
       - name: Encrypt a withheld analysis
         if: always()
         env:
-          AGE_RECIPIENT: ${{ vars.SECURITY_REPORT_AGE_RECIPIENT }}
+          AGE_RECIPIENT: ${{ vars.AGE_ENCRYPTION_RECIPIENT }}
         run: |
           shopt -s nullglob
           private=("$RUNNER_TEMP"/triage-agent/*-private.md)
@@ -99,7 +100,7 @@ jobs:
           files=("${private[@]}" "$RUNNER_TEMP"/triage-agent/*-network.json)
           trap 'rm -f "${files[@]}"' EXIT # the plaintext never stays, also when encryption fails
           if [ -z "$AGE_RECIPIENT" ]; then
-            echo "::warning::The analysis went beyond the advisory, but SECURITY_REPORT_AGE_RECIPIENT is not set: it was dropped. Run the agent locally to see it."
+            echo "::warning::The analysis went beyond the advisory, but the repository variable AGE_ENCRYPTION_RECIPIENT is not set: it was dropped. Run the agent locally to see it."
             exit 0
           fi
           sudo apt-get update -qq && sudo apt-get install -y -qq age
