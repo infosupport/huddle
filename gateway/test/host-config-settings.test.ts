@@ -54,6 +54,37 @@ describe('resource defaults in config.json', () => {
   });
 });
 
+describe('default IDE in config.json', () => {
+  it('valt terug op IntelliJ zonder config of sleutel', () => {
+    expect(hc.getDefaultIde()).toBe('intellij');
+    writeConfig({});
+    expect(hc.getDefaultIde()).toBe('intellij');
+  });
+
+  it('schrijft en leest de IDE terug zonder de rest te raken', () => {
+    writeConfig({ operatorToken: 'keep-me' });
+    expect(hc.setDefaultIde('vscode')).toBe(true);
+    expect(hc.getDefaultIde()).toBe('vscode');
+    expect(readConfig()).toEqual({ operatorToken: 'keep-me', defaultIde: 'vscode' });
+  });
+
+  it('negeert een onbekende, met de hand ingevulde waarde', () => {
+    writeConfig({ defaultIde: 'emacs' });
+    expect(hc.getDefaultIde()).toBe('intellij');
+  });
+
+  it('verwijdert de sleutel bij een lege waarde', () => {
+    writeConfig({ defaultIde: 'rider' });
+    expect(hc.setDefaultIde('')).toBe(true);
+    expect('defaultIde' in readConfig()).toBe(false);
+    expect(hc.getDefaultIde()).toBe('intellij');
+  });
+
+  it('weigert te schrijven zonder gemounte config (persisted=false)', () => {
+    expect(hc.setDefaultIde('rider')).toBe(false);
+  });
+});
+
 describe('folder mappings in config.json', () => {
   it('geeft een lege lijst bij ontbrekende of kapotte config', () => {
     expect(hc.listFolderMappings()).toEqual([]);

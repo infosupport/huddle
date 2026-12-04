@@ -5,6 +5,8 @@ import { bold, green, cyan, dim, yellow } from './utils';
 import { findImageConfigs, writeAttachedContainerConfig } from './vscode';
 import { ensureImageForStart } from './base-images';
 import { resolveRuntime } from './runtime';
+import { IdeName, parseIde } from './ide';
+import { shellCommand } from './shell-command';
 
 export interface StartOptions {
   ide: string;
@@ -17,7 +19,6 @@ export interface StartOptions {
   vscodeConfig?: boolean;
 }
 
-type IdeName = 'rider' | 'intellij' | 'webstorm' | 'vscode';
 
 interface BaseImageResponse {
   imageName: string;
@@ -128,8 +129,17 @@ export async function runStart(opts: StartOptions): Promise<void> {
     return;
   }
 
-  console.log(`Open in JetBrains Gateway: ${cyan('Remote Development > Dev Containers')} -> ${bold(result.containerName)}`);
-  await tryPrintIdeLink(result.containerName);
+  if (ide === 'cli') {
+    const workdir = cliWorkdir(result.containerWorkspace ?? containerWorkspacePath(workspaceDir, containerName), {
+      empty: opts.empty,
+      workspaceRoot,
+      mountTargets: resolvedMounts?.map((m) => m.containerPath),
+    });
+    console.log(`Open a shell: ${cyan(shellCommand(rt ?? 'docker', result.containerName, workdir))}`);
+    return;
+  }
+
+  await tryPrintSshLink(result.containerName);
 }
 
 /**
@@ -162,6 +172,25 @@ function configureVscodeAttach(containerName: string, containerWorkspace: string
   }
 }
 
+/**
+ * The folder to start the `--ide cli` shell in, or undefined when it may not
+ * exist yet. A mount target exists from the start (and so does every folder
+ * above it); any other workspace is made by the config script, which may still
+ * be running when the command prints: an empty container's, or a --workspace-root
+ * that is neither a mount target nor above one.
+ */
+export function cliWorkdir(
+  containerWorkspace: string,
+  opts: { empty: boolean; workspaceRoot?: string; mountTargets?: string[] },
+): string | undefined {
+  if (opts.empty) return undefined;
+  if (opts.workspaceRoot && opts.mountTargets) {
+    const root = containerWorkspace.replace(/\/+$/, '');
+    if (!opts.mountTargets.some((t) => t === root || t.startsWith(`${root}/`))) return undefined;
+  }
+  return containerWorkspace;
+}
+
 /** Mirrors the gateway's containerWorkspacePath() for gateways that predate it. */
 function containerWorkspacePath(workspaceDir: string | undefined, containerName: string): string {
   const leaf = workspaceDir
@@ -170,13 +199,16 @@ function containerWorkspacePath(workspaceDir: string | undefined, containerName:
   return `/workspaces/${leaf}`;
 }
 
-async function tryPrintIdeLink(containerName: string): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 3000));
+// Same link as the portal's Connect IDE button: sets up sshd, the localhost
+// relay and the `<name>.huddle` ssh alias (key made by the host agent), and
+// returns a JetBrains Toolbox link. Best-effort: without the host agent, or on an
+// older image, the portal button explains what is missing.
+async function tryPrintSshLink(containerName: string): Promise<void> {
   try {
-    const res = await get<{ link?: string }>(`/api/docker/containers/${encodeURIComponent(containerName)}/ide-link`);
-    if (res?.link) console.log(dim(`Gateway-link: ${res.link}`));
-  } catch {
-    // The IDE link is best-effort; JetBrains may still be starting the backend.
+    const res = await get<{ link?: string }>(`/api/docker/containers/${encodeURIComponent(containerName)}/ssh-link`);
+    if (res?.link) console.log(`Open in JetBrains Toolbox: ${cyan(res.link)}  (or: ssh ${containerName}.huddle)`);
+  } catch (err: any) {
+    console.log(dim(`No SSH link yet (${err?.message ?? err}); use Connect IDE in the Huddle portal.`));
   }
 }
 
@@ -213,13 +245,4 @@ function validateContainerPath(path: string): string {
     throw new Error(`Invalid --mount container path: "${path}". Use an absolute path, e.g. /workspace/backend.`);
   }
   return trimmed;
-}
-
-function parseIde(value: string): IdeName {
-  const normalized = value.toLowerCase().replace(/[ _-]+/g, '');
-  if (normalized === 'rider') return 'rider';
-  if (normalized === 'vscode' || normalized === 'code') return 'vscode';
-  if (normalized === 'webstorm' || normalized === 'ws') return 'webstorm';
-  if (normalized === 'intellij' || normalized === 'intelij' || normalized === 'idea') return 'intellij';
-  throw new Error(`Unknown IDE: ${value}. Choose intellij, rider, webstorm, or vscode.`);
 }

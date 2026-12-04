@@ -4,13 +4,25 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { createContainerProxy } from './socket-proxy';
 import { listFolderMappings, getResourceDefaults } from './host-config';
+import { IDE_NAMES, isIdeName, type IdeName } from './ide';
 import { buildEnvMappings } from './env-mappings';
 import type { ExecResult } from './sudo-grant';
 import { getCaCertPem } from './tls-ca';
 import { ensureWorktree } from './worktree';
+import { normalizeHostPath, huddleHomeMountError, resolvedHuddleHomeError } from './host-path';
 import { sanitizeResolvConf } from './dns-egress';
 import { ensureBaseImage } from './base-image-build';
 import { JAVA_TOOL_OPTIONS, buildJavaTruststoreScript } from './java-truststore';
+import {
+  needsHuddleLayer,
+  isValidImageRef,
+  withDefaultTag,
+  derivedImageName,
+  buildLayerDockerfile,
+  HUDDLE_LAYER_SCRIPT,
+  HUDDLE_LAYER_VERSION,
+} from './custom-image';
+import { recordTrustedImage, getTrustedImage } from './db';
 
 const SOCKET_DIR = '/tmp/dc-sockets';
 
@@ -19,7 +31,7 @@ const SOCKET_DIR = '/tmp/dc-sockets';
 // devcontainer is then not allowed to access it. `label=disable` on the
 // devcontainer lifts that confinement so DOCKER_HOST/the socket work.
 // (Docker/Docker Desktop do not need this.)
-const CONTAINER_RUNTIME = process.env.HUDDLE_RUNTIME ?? 'docker';
+export const CONTAINER_RUNTIME = process.env.HUDDLE_RUNTIME ?? 'docker';
 const RUNTIME_SECURITY_OPT: string[] = CONTAINER_RUNTIME === 'podman' ? ['label=disable'] : [];
 
 // ── IP → container name cache (used by proxy) ────────────────────────────────
@@ -89,6 +101,25 @@ export async function resolveContainerByIp(rawIp: string): Promise<string | null
     }
   }
   return ipToName.get(ip) ?? null;
+}
+
+/**
+ * Fresh (uncached) check whether `rawIp` belongs to any container. Used where a
+ * stale cache would be a hole — e.g. a just-started devcontainer reaching the
+ * SSH relay. Throws when the engine cannot be asked; callers fail closed.
+ */
+export async function isContainerIp(rawIp: string): Promise<boolean> {
+  const map = await fetchContainerMap();
+  return map.has(rawIp.replace(/^::ffff:/, ''));
+}
+
+/** IP of a running devcontainer on its own dc-net-<name> network, or null. */
+export async function devcontainerIp(containerName: string): Promise<string | null> {
+  const inspect = await inspectContainer(containerName);
+  if (!inspect?.State?.Running) return null;
+  // Older devcontainers sit on the shared devcontainer-net (same fallback as listing).
+  const networks = inspect?.NetworkSettings?.Networks;
+  return networks?.[`dc-net-${containerName}`]?.IPAddress || networks?.['devcontainer-net']?.IPAddress || null;
 }
 
 // ── Management functions ─────────────────────────────────────────────────────
@@ -219,16 +250,15 @@ iptables -A OUTPUT -p tcp -j DROP
   }
 }
 
-export type IdeName = 'rider' | 'intellij' | 'webstorm' | 'vscode';
-
-export function isIdeName(value: unknown): value is IdeName {
-  return value === 'rider' || value === 'intellij' || value === 'webstorm' || value === 'vscode';
-}
-
 export function getBaseImageName(ide: IdeName): string {
   const envKey = `BASE_IMAGE_${ide.toUpperCase()}`;
   // Built locally by the CLI (`huddle images build`) or by ensureBaseImage(); never pulled.
   return process.env[envKey] ?? `localhost/huddle/base-devimage-${ide}:latest`;
+}
+
+/** Huddle's own base image for every IDE: these run as-is, without the Huddle layer. */
+export function getHuddleBaseImages(): string[] {
+  return IDE_NAMES.map(getBaseImageName);
 }
 
 export async function inspectContainer(name: string): Promise<any> {
@@ -263,7 +293,7 @@ export async function listSnapshotImages(ide?: IdeName): Promise<SnapshotImage[]
 
 // Read the IDE that a running container is configured for, by parsing the JB
 // devcontainer model label (`customizations.jetbrains.backend`).
-function ideFromContainerLabels(labels: Record<string, string> | undefined): IdeName | undefined {
+export function ideFromContainerLabels(labels: Record<string, string> | undefined): IdeName | undefined {
   const raw = labels?.['com.intellij.devcontainer.model'];
   if (!raw) return undefined;
   try {
@@ -271,6 +301,8 @@ function ideFromContainerLabels(labels: Record<string, string> | undefined): Ide
     if (backend === 'Rider') return 'rider';
     if (backend === 'IntelliJ') return 'intellij';
     if (backend === 'WebStorm') return 'webstorm';
+    if (backend === 'VSCode') return 'vscode';
+    if (backend === 'CLI') return 'cli';
   } catch { /* fallthrough */ }
   return undefined;
 }
@@ -437,7 +469,9 @@ export async function commitContainer(containerId: string, imageName: string): P
   const [repo, tag = 'latest'] = imageName.split(':');
   // Inherit the IDE label from the source container so the snapshot is filterable per IDE.
   const inspect = await inspectContainer(containerId);
-  const sourceIde = ideFromContainerLabels(inspect?.Config?.Labels);
+  const containerLabels: Record<string, string> | undefined = inspect?.Config?.Labels;
+  const labelIde = containerLabels?.['com.devcontainer.ide'];
+  const sourceIde = isIdeName(labelIde) ? labelIde : ideFromContainerLabels(containerLabels);
   const labels: Record<string, string> = {
     'com.devcontainer.snapshot': 'true',
     'com.devcontainer.source': containerId,
@@ -449,7 +483,9 @@ export async function commitContainer(containerId: string, imageName: string): P
     `/commit?container=${encodeURIComponent(containerId)}&repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`,
     { Labels: labels }
   );
-  return result.Id ?? '';
+  const imageId: string = result.Id ?? '';
+  if (imageId) recordTrustedImage(imageId, { kind: 'snapshot' });
+  return imageId;
 }
 
 export async function listNetworks(): Promise<any[]> {
@@ -506,32 +542,53 @@ export async function imageExists(name: string): Promise<boolean> {
 }
 
 export async function buildImage(imageName: string, dockerfilePath: string, buildArgs?: Record<string, string>): Promise<void> {
-  const dockerfileContent = fs.readFileSync(dockerfilePath);
-  // Minimal single-file tar: just the Dockerfile.
-  const header = Buffer.alloc(512);
-  Buffer.from('Dockerfile').copy(header, 0);
-  Buffer.from('0000644\0').copy(header, 100);
-  Buffer.from('0000000\0').copy(header, 108);
-  Buffer.from('0000000\0').copy(header, 116);
-  Buffer.from(dockerfileContent.length.toString(8).padStart(11, '0') + '\0').copy(header, 124);
-  Buffer.from(Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0').copy(header, 136);
-  header[156] = 0x30;
-  Buffer.from('ustar\0').copy(header, 257);
-  Buffer.from('00').copy(header, 263);
-  Buffer.from('        ').copy(header, 148);
-  let checksum = 0;
-  for (let i = 0; i < 512; i++) checksum += header[i];
-  Buffer.from(checksum.toString(8).padStart(6, '0') + '\0 ').copy(header, 148);
-  const padded = Buffer.alloc(Math.ceil(dockerfileContent.length / 512) * 512);
-  dockerfileContent.copy(padded);
-  const tarData = Buffer.concat([header, padded, Buffer.alloc(1024)]);
+  await buildImageFromFiles(imageName, [{ name: 'Dockerfile', content: fs.readFileSync(dockerfilePath) }], { buildArgs });
+}
+
+/** Minimal ustar archive of regular files (mode 0644) for a build context. */
+function tarFiles(files: { name: string; content: Buffer }[]): Buffer {
+  const parts: Buffer[] = [];
+  const mtime = Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0';
+  for (const f of files) {
+    const header = Buffer.alloc(512);
+    Buffer.from(f.name).copy(header, 0);
+    Buffer.from('0000644\0').copy(header, 100);
+    Buffer.from('0000000\0').copy(header, 108);
+    Buffer.from('0000000\0').copy(header, 116);
+    Buffer.from(f.content.length.toString(8).padStart(11, '0') + '\0').copy(header, 124);
+    Buffer.from(mtime).copy(header, 136);
+    header[156] = 0x30;
+    Buffer.from('ustar\0').copy(header, 257);
+    Buffer.from('00').copy(header, 263);
+    Buffer.from('        ').copy(header, 148);
+    let checksum = 0;
+    for (let i = 0; i < 512; i++) checksum += header[i];
+    Buffer.from(checksum.toString(8).padStart(6, '0') + '\0 ').copy(header, 148);
+    const padded = Buffer.alloc(Math.ceil(f.content.length / 512) * 512);
+    f.content.copy(padded);
+    parts.push(header, padded);
+  }
+  parts.push(Buffer.alloc(1024));
+  return Buffer.concat(parts);
+}
+
+export interface BuildOptions {
+  /** Network the RUN steps are attached to (classic builder). */
+  networkMode?: string;
+  buildArgs?: Record<string, string>;
+}
+
+export async function buildImageFromFiles(imageName: string, files: { name: string; content: Buffer }[], opts: BuildOptions = {}): Promise<void> {
+  const tarData = tarFiles(files);
+  const query = new URLSearchParams({ t: imageName });
+  if (opts.networkMode) query.set('networkmode', opts.networkMode);
+  if (opts.buildArgs) query.set('buildargs', JSON.stringify(opts.buildArgs));
 
   await new Promise<void>((resolve, reject) => {
     const options: http.RequestOptions = {
       socketPath: '/var/run/docker.sock',
       method: 'POST',
-      path: `/build?t=${encodeURIComponent(imageName)}` +
-        (buildArgs ? `&buildargs=${encodeURIComponent(JSON.stringify(buildArgs))}` : ''),
+      path: `/build?${query}`,
       headers: {
         'content-type': 'application/x-tar',
         'content-length': tarData.length,
@@ -545,10 +602,16 @@ export async function buildImage(imageName: string, dockerfilePath: string, buil
           reject(new Error(`Docker build ${imageName} → ${res.statusCode}: ${output}`));
           return;
         }
+        const log: string[] = [];
         for (const line of output.split('\n').filter(Boolean)) {
           try {
             const obj = JSON.parse(line);
-            if (obj.error) { reject(new Error(`Docker build failed: ${obj.error}`)); return; }
+            if (typeof obj.stream === 'string') log.push(...obj.stream.split('\n').filter(Boolean));
+            if (obj.error) {
+              // The last build lines carry the reason (e.g. the layer's doctor output).
+              reject(new Error(`Docker build failed: ${obj.error}\n${log.slice(-25).join('\n')}`));
+              return;
+            }
           } catch { /* non-JSON line is fine */ }
         }
         resolve();
@@ -558,6 +621,65 @@ export async function buildImage(imageName: string, dockerfilePath: string, buil
     req.write(tarData);
     req.end();
   });
+}
+
+/** Pull an image through the engine (same route as `huddle init`). */
+export async function pullImage(ref: string): Promise<void> {
+  const out = await dockerRequest('POST', `/images/create?fromImage=${encodeURIComponent(withDefaultTag(ref))}`);
+  // Progress is NDJSON; a single-line reply already arrives parsed.
+  const text = typeof out === 'string' ? out : JSON.stringify(out);
+  for (const line of text.split('\n').filter(Boolean)) {
+    let obj: any;
+    try { obj = JSON.parse(line); } catch { continue; }
+    if (obj?.error) throw new Error(`Pulling ${ref} failed: ${obj.error}`);
+  }
+}
+
+/**
+ * The image a devcontainer actually runs. Huddle's own images run as-is; any
+ * other image is pulled if needed and gets the Huddle layer (custom-image.ts) in
+ * a cached derived image, built on `netName` so its downloads go through Huddle.
+ */
+export async function resolveRunImage(imageName: string, ideName: IdeName, netName: string): Promise<string> {
+  const baseImages = getHuddleBaseImages();
+  if (!(await imageExists(imageName))) {
+    const dockerfilePath = `/base-devimage-${ideName}/Dockerfile`;
+    if (!needsHuddleLayer(imageName, null, baseImages)) {
+      if (!fs.existsSync(dockerfilePath)) {
+        throw new Error(`Image '${imageName}' not found and ${dockerfilePath} is not mounted`);
+      }
+      console.log(`[huddle] Building base image '${imageName}' from ${dockerfilePath}...`);
+      await buildImage(imageName, dockerfilePath);
+      console.log(`[huddle] Base image '${imageName}' built successfully`);
+      return imageName;
+    }
+    if (!isValidImageRef(imageName)) throw new Error(`Invalid image reference: '${imageName}'`);
+    console.log(`[huddle] Pulling custom image '${imageName}'...`);
+    await pullImage(imageName);
+  }
+
+  const image = await dockerRequest('GET', `/images/${encodeURIComponent(imageName)}/json`);
+  if (!needsHuddleLayer(imageName, image?.Id ? getTrustedImage(image.Id) : null, baseImages)) return imageName;
+  if (!isValidImageRef(imageName)) throw new Error(`Invalid image reference: '${imageName}'`);
+
+  // Reuse an earlier build only when its ID is the one Huddle recorded: anyone
+  // with Docker access could have put a different image under this tag.
+  const derived = derivedImageName(imageName, image.Id);
+  if (await imageExists(derived)) {
+    const existing = await dockerRequest('GET', `/images/${encodeURIComponent(derived)}/json`);
+    if (existing?.Id && !needsHuddleLayer(derived, getTrustedImage(existing.Id), baseImages)) return derived;
+  }
+  console.log(`[huddle] Applying the Huddle layer to '${imageName}' → '${derived}'...`);
+  await buildImageFromFiles(derived, [
+    { name: 'Dockerfile', content: Buffer.from(buildLayerDockerfile(imageName)) },
+    { name: 'huddle-layer.sh', content: Buffer.from(HUDDLE_LAYER_SCRIPT) },
+    { name: 'huddle-ca.crt', content: Buffer.from(getCaCertPem()) },
+  ], { networkMode: netName, buildArgs: HUDDLE_PROXY_ENV });
+  const built = await dockerRequest('GET', `/images/${encodeURIComponent(derived)}/json`);
+  if (!built?.Id) throw new Error(`Built '${derived}' but could not read its image ID`);
+  recordTrustedImage(built.Id, { kind: 'derived', layerVersion: HUDDLE_LAYER_VERSION });
+  console.log(`[huddle] Built '${derived}'`);
+  return derived;
 }
 
 export async function connectNetwork(networkName: string, containerName: string): Promise<void> {
@@ -1115,6 +1237,9 @@ function buildFolderMounts(containerName: string, mountStyle: WindowsMountStyle)
     const target = m.containerPath;
     const readOnly = m.readOnly;
     if (m.hostPath && m.hostPath.trim()) {
+      // The API refuses these too, but config.json is hand-editable.
+      const problem = huddleHomeMountError(normalizeHostPath(m.hostPath), readOnly);
+      if (problem) throw new Error(`Folder mapping "${m.name}": host path ${problem}`);
       result.push({ Type: 'bind', Source: toLinuxPath(m.hostPath.trim(), mountStyle), Target: target, ReadOnly: readOnly });
     } else if (m.volumeName && m.volumeName.trim()) {
       const volName = m.volumeName.trim().replace('{containerName}', containerName);
@@ -1159,16 +1284,33 @@ function parseCpuQuota(s: string): number {
   return Math.floor(n * 100000);
 }
 
+/**
+ * What a devcontainer of `ide` gets. `jetbrains`: the JB host-config, the
+ * RemoteDev distro volume and the remote-dev-server launch; VS Code installs its
+ * own backend (VS Code Server) on attach and `cli` has no IDE at all, so both get
+ * the VS Code config script instead. `backend`: the value of the JB model label,
+ * which ideFromContainerLabels() reads back.
+ */
+export function ideSetup(ide: IdeName): { jetbrains: boolean; backend: string } {
+  switch (ide) {
+    case 'vscode': return { jetbrains: false, backend: 'VSCode' };
+    case 'cli': return { jetbrains: false, backend: 'CLI' };
+    case 'rider': return { jetbrains: true, backend: 'Rider' };
+    case 'webstorm': return { jetbrains: true, backend: 'WebStorm' };
+    case 'intellij': return { jetbrains: true, backend: 'IntelliJ' };
+    // Only reachable past the type system (a cast, or config read as IdeName):
+    // refuse it here, before anything is created.
+    default: throw new Error(`Unknown IDE '${String(ide)}'. Choose from ${IDE_NAMES.join(', ')}.`);
+  }
+}
+
 export async function createAndStartContainer(params: StartParams): Promise<string> {
   const { imageName, workspaceDir, mounts: mountParams, containerName, containerWorkspace, presentableName } = params;
   const ideName = params.ideName ?? 'intellij';
   const empty = params.empty === true;
   const isMultiMount = !empty && !!mountParams?.length;
-  // VS Code installs its own backend (VS Code Server) on attach: no JB host-config,
-  // no RemoteDev distro volume, no remote-dev-server launch.
-  const isVscode = ideName === 'vscode';
+  const { jetbrains, backend } = ideSetup(ideName);
   const devcontainerId = crypto.randomUUID().replace(/-/g, '');
-  const backend = ideName === 'rider' ? 'Rider' : ideName === 'webstorm' ? 'WebStorm' : isVscode ? 'VSCode' : 'IntelliJ';
   const modelJson = `{"customizations":{"jetbrains":{"backend":"${backend}"}}}`;
   const metadataJson = '[{"remoteUser":"vscode"}]';
 
@@ -1185,6 +1327,16 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
     }
   }
 
+  // The mount checks are lexical; a host folder that is a link into ~/.huddle
+  // passes them. Asked of the host before anything is created.
+  const linkProblem = await resolvedHuddleHomeError([
+    ...listFolderMappings()
+      .filter((m) => m.enabled && m.hostPath?.trim())
+      .map((m) => ({ path: normalizeHostPath(m.hostPath), readOnly: m.readOnly })),
+    ...(empty ? [] : (isMultiMount ? mountParams!.map((m) => m.hostPath) : [workspaceDir]).map((p) => ({ path: normalizeHostPath(p), readOnly: false }))),
+  ]);
+  if (linkProblem) throw new Error(`Host path ${linkProblem}`);
+
   const netName = `dc-net-${containerName}`;
   if (!(await networkExists(netName))) {
     await createNetwork(netName);
@@ -1199,6 +1351,9 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   }
 
   await ensureBaseImage(ideName, imageName, { imageExists, buildImage });
+  // A custom image gets the Huddle layer first; a failing layer (doctor check)
+  // aborts here, before anything is created.
+  const runImage = await resolveRunImage(imageName, ideName, netName);
 
   // Create per-container Docker socket proxy (injects X-Container-Id for OPA policy)
   await createContainerProxy(containerName, SOCKET_DIR);
@@ -1238,7 +1393,7 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
     // Using Java is not limited to JetBrains products (and vice versa) so we define
     // JAVA_TOOL_OPTIONS regardless of which IDE is selected.
     `JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS}`,
-    ...(isVscode ? [] : [
+    ...(!jetbrains ? [] : [
       'DEVCONTAINER_CONFIG_PATH=/.jbdevcontainer/config/JetBrains/host-config.json',
       'XDG_DATA_HOME=/.jbdevcontainer/data',
     ]),
@@ -1253,6 +1408,8 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   // the individual mount (issue #93). Needed for the folder mappings below too,
   // which exist even for an empty container — hence outside the `!empty` block.
   const mountStyle = await detectWindowsMountStyle();
+  // Before any worktree is made: a refused folder mapping must not leave one behind.
+  const folderMounts = params.isolated ? [] : buildFolderMounts(containerName, mountStyle);
   const workspaceMounts: FolderMount[] = [];
   let sourcesPathLabel = '';
   if (!empty) {
@@ -1269,12 +1426,11 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
     }
   }
 
-  const folderMounts = params.isolated ? [] : buildFolderMounts(containerName, mountStyle);
 
   // The RemoteDev distro volume is JB-only; VS Code does not need it.
   const mounts = [
     ...folderMounts,
-    ...(isVscode ? [] : [{
+    ...(!jetbrains ? [] : [{
       Type: 'volume',
       Source: 'jb_devcontainers_shared_volume',
       Target: '/.jbdevcontainer/JetBrains/RemoteDev/dist',
@@ -1298,7 +1454,7 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   const resourceDefaults = getResourceDefaults();
 
   const createBody = {
-    Image: imageName,
+    Image: runImage,
     Entrypoint: ['/bin/sh'],
     // Keep-alive as PID 1 (the image's user, vscode). Not `while sleep 1000`:
     // killing that sleep (`pkill -u vscode`, as `huddle update-agent` does to
@@ -1342,9 +1498,9 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
   // Host end of the dc-net bridge: the firewall in the config script must keep it
   // out of the subnet exemption (see ipv4Gateways).
   const gateways = await getNetworkGateways(netName);
-  const script = isVscode
-    ? buildVscodeConfigScript(containerWorkspace, containerName, getCaCertPem(), seedScript, gateways)
-    : buildJbConfigScript(containerWorkspace, containerName, ideName, getCaCertPem(), seedScript, gateways);
+  const script = jetbrains
+    ? buildJbConfigScript(containerWorkspace, containerName, ideName, getCaCertPem(), seedScript, gateways)
+    : buildVscodeConfigScript(containerWorkspace, containerName, getCaCertPem(), seedScript, gateways);
   const execCreate = await dockerRequest('POST', `/containers/${id}/exec`, {
     User: 'root',
     Cmd: ['sh', '-c', 'exec > /tmp/huddle-prepare.stdout.log 2> /tmp/huddle-prepare.stderr.log \n\n ' + script],

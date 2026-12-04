@@ -6,6 +6,12 @@ export const E2E_IMAGE  = process.env.HUDDLE_E2E_IMAGE ?? 'localhost/huddle/base
 export const E2E_IDE    = process.env.HUDDLE_E2E_IDE ?? 'vscode';
 export const E2E_NAME   = process.env.HUDDLE_E2E_NAME ?? 'devcontainer-e2e-boundary';
 export const E2E_ENABLED = process.env.HUDDLE_E2E === '1';
+// Upstream-domeinen voor de firewall-tests. Overschrijfbaar voor een netwerk
+// waarvan de DNS de example.*-domeinen blokkeert. Moeten onderling verschillen:
+// de tests draaien concurrent en zetten elk regels voor hun eigen domein.
+export const E2E_DOMAIN      = process.env.HUDDLE_E2E_DOMAIN ?? 'example.com';
+export const E2E_SUDO_DOMAIN = process.env.HUDDLE_E2E_SUDO_DOMAIN ?? 'example.net';
+export const E2E_PATH_DOMAIN = process.env.HUDDLE_E2E_PATH_DOMAIN ?? 'example.org';
 
 // ── Shell / docker helpers ──────────────────────────────────────────────────
 export interface RunResult { status: number; stdout: string; stderr: string; }
@@ -174,6 +180,19 @@ export async function setActionPolicy(container: string, action: string, enabled
     `/api/authz/docker-actions/${encodeURIComponent(container)}/${encodeURIComponent(action)}`,
     { enabled },
   );
+}
+
+// Zet alle actie-toggles van een container terug op hun catalogus-default.
+// Toggles staan per containernaam in de db en overleven het verwijderen van de
+// container; zonder reset start de volgende run met 'docker ps' al toegestaan.
+export async function resetActionPolicies(container: string): Promise<void> {
+  const { actions } = await api('GET', '/api/authz/docker-actions') as
+    { actions: { action: string; defaultEnabled: boolean }[] };
+  const { policies } = await api('GET', `/api/authz/docker-actions/${encodeURIComponent(container)}`) as
+    { policies: Record<string, boolean> };
+  for (const { action, defaultEnabled } of actions) {
+    if (policies[action] !== defaultEnabled) await setActionPolicy(container, action, defaultEnabled);
+  }
 }
 
 // ── Container-lifecycle via de huddle API ────────────────────────────────────

@@ -4,15 +4,18 @@ import fs from 'fs';
 import path from 'path';
 import { setBaseUrl, ApiError } from './api';
 import { runStart } from './start';
+import { runExtensionList, runExtensionInstall, runExtensionRemove } from './extension';
 import { runFirewallList, runFirewallAdd, runFirewallDelete, runFirewallExport, runFirewallImport, runFirewallGroup, runFirewallFolder } from './firewall';
 import { runInit } from './init';
 import { runMigrate } from './migrate';
-import { runIndexFolder } from './indexfolder';
 import { runTriageAgent } from './triage-agent';
 import { runUpdateAgent } from './update-agent';
+import { runPipe } from './pipe/command';
 import { resolveImages } from './images';
-import { IDES, Ide, buildImages, printStatus } from './base-images';
-import { imageTag } from './config';
+import { buildImages, printStatus } from './base-images';
+import { imageTag, readConfig } from './config';
+import { runConfig } from './config-command';
+import { parseIde, resolveDefaultIde } from './ide';
 import { resolveRuntime } from './runtime';
 import { cliVersion } from './self-update';
 import { dim } from './utils';
@@ -30,9 +33,9 @@ interface ParsedArgs {
   mounts: string[];
 }
 
-const VALUE_FLAGS = new Set(['url', 'ide', 'name', 'image', 'workspace', 'container', 'status', 'runtime', 'experiment', 'path', 'ca-path', 'output', 'out', 'workspace-root', 'depth']);
-const BOOLEAN_FLAGS = new Set(['help', 'h', 'empty', 'i', 'interactive', 'version', 'v', 'deny', 'docker-socket', 'force', 'replace', 'all', 'list', 'clear', 'no-vscode-config']);
-const COMMANDS = new Set(['start', 'firewall', 'fw', 'init', 'restart', 'experiment', 'migrate', 'indexfolder', 'indexfolders', 'update-agent', 'triage-agent', 'images', 'help', 'version']);
+const VALUE_FLAGS = new Set(['url', 'ide', 'name', 'image', 'workspace', 'container', 'status', 'runtime', 'experiment', 'path', 'ca-path', 'output', 'out', 'workspace-root']);
+const BOOLEAN_FLAGS = new Set(['help', 'h', 'empty', 'i', 'interactive', 'version', 'v', 'deny', 'docker-socket', 'force', 'replace', 'no-vscode-config']);
+const COMMANDS = new Set(['start', 'config', 'firewall', 'fw', 'extension', 'ext', 'init', 'restart', 'experiment', 'migrate', 'pipe', 'update-agent', 'triage-agent', 'images', 'help', 'version']);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
@@ -136,12 +139,18 @@ Usage:
                                      start them via Docker or Podman
   huddle restart                     Recreate the gateway (e.g. to mount a changed
                                      team firewall-rules folder)
+  huddle config [list]               Show your Huddle settings (~/.huddle/config.json)
+  huddle config get <key>            Print one setting
+  huddle config set <key> <value>    Change a setting, e.g. huddle config set default-ide vscode
+                                     (default-ide; also on the portal's Settings page)
+  huddle config unset <key>          Back to the built-in default
   huddle migrate [folder]            Wire an existing docker-compose devcontainer
                                      behind Huddle by generating an override file
-  huddle indexfolder [folder]        Index the folders under this one so the portal
-                                     can offer them where a host path is needed
-                                     (the portal runs in a container and cannot
-                                     browse your host)
+  huddle pipe status                 Show whether the host pipe is online (lets the
+                                     portal browse host folders and run sbx)
+  huddle pipe start|stop             Start (or replace) / stop the host pipe in the
+                                     background (huddle init starts it for you)
+  huddle pipe serve                  Run the host pipe in the foreground (debugging)
   huddle firewall list [options]     Show firewall requests
   huddle fw list [options]           Alias for firewall list
   huddle firewall add <domain>       Add a custom firewall rule (wildcards
@@ -163,6 +172,13 @@ Usage:
   huddle triage-agent [PR]           Let Claude analyse open PRs labelled security
                                      and comment its impact analysis, inside an
                                      airlocked devcontainer (same requirements)
+  huddle extension list              List installed gateway extensions
+  huddle ext list                    Alias for extension list
+  huddle extension install <dir>     Install or update the extension in a folder
+                                     (--force replaces another extension with the
+                                     same id, --restart reloads the gateway process
+                                     on the engine that runs Huddle, or --runtime)
+  huddle extension remove <id>       Remove an installed extension
   huddle experiment use <nr>         Activate the experimental build of issue/PR <nr>
                                      and run init
   huddle experiment reset            Back to the stable release
@@ -179,7 +195,10 @@ Init options:
                                      (same as "huddle experiment use <nr>")
 
 Start options:
-  --ide <intellij|rider|webstorm|vscode> IDE (default: intellij)
+  --ide <vscode|rider|intellij|webstorm|cli>
+                                     IDE (default: the default-ide setting, which is
+                                     intellij unless changed); cli: no IDE, work in a
+                                     shell inside the container
   --workspace <path>                 Workspace directory (default: current directory)
   --mount <host>=<container>         Mount a host folder at an absolute container path, e.g.
                                      C:/projects/my-repo/backend=/workspace/backend
@@ -187,7 +206,8 @@ Start options:
   --workspace-root <path>            Container path the IDE opens as project root when using
                                      --mount (default: common parent of the mount targets)
   --name <name>                      Container name (default: devcontainer-<foldername>)
-  --image <image>                    Use a specific image
+  --image <image>                    Use a specific image. Any Debian/Ubuntu/Alpine image works:
+                                     Huddle builds it once with its own layer on top
   --empty                            Empty container without a workspace
   --no-vscode-config                 Do not write the per-container attach config
                                      that makes VS Code open the workspace folder
@@ -217,16 +237,6 @@ Migrate options:
   --output <path>                    Override file to write
                                      (default: docker-compose.huddle.yml next to the source)
   --force                            Overwrite an existing override file
-
-Indexfolder options:
-  --depth <n>                        How deep to walk (default: 2, max 8)
-  --all                              Also index build folders (node_modules, dist,
-                                     target, ...); hidden folders stay skipped
-  --replace                          Drop the earlier entries under this folder
-                                     first, instead of merging
-  --list                             Show the current index and exit
-  --clear                            Empty the index (or, with a folder, only the
-                                     entries under it)
 
 Firewall options:
   -i, --interactive                  Interactively approve/deny (list)
@@ -289,7 +299,7 @@ async function main(): Promise<void> {
     }
 
     await runStart({
-      ide: flagString(flags, 'ide') ?? 'intellij',
+      ide: flagString(flags, 'ide') ?? resolveDefaultIde(readConfig()),
       workspace: flagString(flags, 'workspace') ?? startArgs[0],
       mounts: mounts.length ? mounts.map(parseMountFlag) : undefined,
       workspaceRoot: flagString(flags, 'workspace-root'),
@@ -336,12 +346,10 @@ async function main(): Promise<void> {
     // The background build from `huddle init` passes the channel tag explicitly.
     const tag = process.env.HUDDLE_IMAGES_TAG?.trim() || imageTag();
     if (subCmd === 'build') {
-      const ide = flagString(flags, 'ide');
-      if (ide !== undefined && !(IDES as readonly string[]).includes(ide)) {
-        console.error(`Unknown IDE: ${ide} (choose from ${IDES.join(', ')})`);
-        process.exit(1);
-      }
-      const ok = buildImages({ rt, tag, ides: ide ? [ide as Ide] : undefined, refresh: flagBool(flags, 'refresh') });
+      // Same names and aliases as `huddle start --ide`; an unknown IDE throws.
+      const ideFlag = flagString(flags, 'ide');
+      const ide = ideFlag !== undefined ? parseIde(ideFlag) : undefined;
+      const ok = buildImages({ rt, tag, ides: ide ? [ide] : undefined, refresh: flagBool(flags, 'refresh') });
       if (!ok) process.exit(1);
     } else if (subCmd === 'status') {
       printStatus(rt, tag);
@@ -422,15 +430,43 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (cmd === 'indexfolder' || cmd === 'indexfolders') {
-    await runIndexFolder({
-      path: positional[1],
-      depth: flagString(flags, 'depth'),
-      all: flagBool(flags, 'all'),
-      replace: flagBool(flags, 'replace'),
-      clear: flagBool(flags, 'clear'),
-      list: flagBool(flags, 'list'),
-    });
+  if (cmd === 'extension' || cmd === 'ext') {
+    const subCmd = sub ?? 'list';
+    if (subCmd === 'list') {
+      await runExtensionList();
+    } else if (subCmd === 'install') {
+      const dir = positional[2];
+      if (!dir) {
+        console.error('Usage: huddle extension install <dir> [--force] [--restart] [--runtime <docker|podman>]');
+        process.exit(1);
+      }
+      await runExtensionInstall(dir, {
+        force: flagBool(flags, 'force'),
+        restart: flagBool(flags, 'restart'),
+        runtime: flagString(flags, 'runtime'),
+      });
+    } else if (subCmd === 'remove' || subCmd === 'rm') {
+      const id = positional[2];
+      if (!id) {
+        console.error('Usage: huddle extension remove <id>');
+        process.exit(1);
+      }
+      await runExtensionRemove(id);
+    } else {
+      console.error(`Unknown extension subcommand: ${subCmd}`);
+      console.error('Usage: huddle extension <list|install <dir>|remove <id>>');
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (cmd === 'pipe') {
+    await runPipe({ action: sub });
+    return;
+  }
+
+  if (cmd === 'config') {
+    runConfig({ action: sub, key: positional[2], value: positional[3] });
     return;
   }
 
