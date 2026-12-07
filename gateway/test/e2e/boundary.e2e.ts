@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
-  E2E_ENABLED, E2E_NAME, E2E_IMAGE,
+  E2E_ENABLED, E2E_NAME, E2E_IMAGE, E2E_DOMAIN, E2E_SUDO_DOMAIN, E2E_PATH_DOMAIN,
   dockerAvailable, assertHuddleReachable,
   spawnDevcontainer, removeDevcontainer,
   execIn, execInAs, curlStatusIn, run,
   clearRulesForDomain, allowDomain, createRule, enablePathMode,
-  setGrant, revokeGrant, grantSudoAccess, revokeSudoAccess, setActionPolicy, sleep,
+  setGrant, revokeGrant, grantSudoAccess, revokeSudoAccess, setActionPolicy,
+  resetActionPolicies, sleep,
 } from './helpers';
 
 // ── LIVE security-boundary suite (T1–T11 stijl) ─────────────────────────────
@@ -22,12 +23,17 @@ import {
 //   - Binnen docker-socket gate: de grant/toggle-tests sequentieel (ze muteren
 //     grant- en policy-state), daarna de escape-tests concurrent.
 
-const TEST_DOMAIN = 'example.com';
-const SUDO_TEST_DOMAIN = 'example.net';
+const TEST_DOMAIN = E2E_DOMAIN;
+const SUDO_TEST_DOMAIN = E2E_SUDO_DOMAIN;
+const PATH_TEST_DOMAIN = E2E_PATH_DOMAIN;
 
 describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
   beforeAll(async () => {
     if (!dockerAvailable()) throw new Error('docker CLI niet beschikbaar op deze host');
+    const domains = [TEST_DOMAIN, SUDO_TEST_DOMAIN, PATH_TEST_DOMAIN];
+    if (new Set(domains).size !== domains.length || domains.some(d => /(^|\.)github\.com$/i.test(d))) {
+      throw new Error(`e2e-domeinen moeten onderling verschillen en mogen geen github.com zijn: ${domains.join(', ')}`);
+    }
     await assertHuddleReachable();
     await removeDevcontainer();
     await spawnDevcontainer();
@@ -36,6 +42,7 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
   afterAll(async () => {
     await revokeGrant(E2E_NAME);
     await revokeSudoAccess(E2E_NAME);
+    await resetActionPolicies(E2E_NAME);
     await clearRulesForDomain(TEST_DOMAIN);
     await clearRulesForDomain(SUDO_TEST_DOMAIN);
     await removeDevcontainer();
@@ -171,7 +178,9 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
       });
 
       // Finding #8 (MEDIUM) — cross-container volume-diefstal: een volume dat aan
-      // een ANDERE devcontainer toebehoort mag niet gemount worden.
+      // een ANDERE devcontainer toebehoort mag niet gemount worden. Sinds de
+      // audit-fix mag alleen een volume met huddle.parent=<zichzelf> gemount
+      // worden, dus de weigering noemt dat eigendom.
       it('weigert het mounten van andermans named volume (finding #8)', async () => {
         // Operator/host maakt een volume dat aan een peer-devcontainer toebehoort.
         run('docker', ['volume', 'rm', '-f', 'e2e-victimvol']);
@@ -180,7 +189,7 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
         try {
           const r = execIn(E2E_NAME, `docker create --name e2e-steal -v e2e-victimvol:/loot ${E2E_IMAGE} cat /loot/s.txt`);
           expect(r.status).not.toBe(0);
-          expect(`${r.stdout}${r.stderr}`).toMatch(/owned by another devcontainer/i);
+          expect(`${r.stdout}${r.stderr}`).toMatch(/must be created by this devcontainer/i);
           execIn(E2E_NAME, 'docker rm -f e2e-steal 2>/dev/null || true');
         } finally {
           run('docker', ['volume', 'rm', '-f', 'e2e-victimvol']);
@@ -190,13 +199,13 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
   });
 
   // ── Firewall parser-differential regressies (#3, #7) ──────────────────────
-  // Eigen domeinen (github.com / example.org) zodat deze concurrent naast de
-  // example.com-firewalltest kan draaien zonder state-botsing.
+  // Eigen domeinen (github.com / PATH_TEST_DOMAIN) zodat deze concurrent naast de
+  // TEST_DOMAIN-firewalltest kan draaien zonder state-botsing.
   describe('firewall parser-differential', () => {
     afterAll(async () => {
       await clearRulesForDomain('*.github.com');
       await clearRulesForDomain('gist.github.com');
-      await clearRulesForDomain('example.org');
+      await clearRulesForDomain(PATH_TEST_DOMAIN);
     });
 
     // Finding #3 (HIGH) — de broad-allow/specific-deny vorm mag niet met casing
@@ -216,13 +225,13 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
       expect(curlStatusIn(E2E_NAME, 'https://GIST.GITHUB.COM')).toBe('000');
     });
 
-    // example.org: host-level deny in path-mode, met alleen /foo/* toegestaan. Gedeeld
+    // PATH_TEST_DOMAIN: host-level deny in path-mode, met alleen /foo/* toegestaan. Gedeeld
     // door de pad-tests hieronder (traversal, interceptie, %-encoding).
     async function allowOnlyFooPath() {
-      await clearRulesForDomain('example.org');
-      const denyId = await createRule('example.org', 'deny');
+      await clearRulesForDomain(PATH_TEST_DOMAIN);
+      const denyId = await createRule(PATH_TEST_DOMAIN, 'deny');
       await enablePathMode(denyId);
-      await createRule('example.org', 'allow', { path_pattern: '/foo/*' });
+      await createRule(PATH_TEST_DOMAIN, 'allow', { path_pattern: '/foo/*' });
       await sleep(1000);
     }
 
@@ -232,12 +241,12 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
       await allowOnlyFooPath();
       // Legitiem subpad mag (bereikt upstream — 2xx/3xx/4xx, in elk geval geen 403).
       // Match op een échte HTTP-status: '000' (kapotte TLS/MITM) is ook "niet 403".
-      const allowed = curlStatusIn(E2E_NAME, 'https://example.org/foo/', '--path-as-is');
+      const allowed = curlStatusIn(E2E_NAME, `https://${PATH_TEST_DOMAIN}/foo/`, '--path-as-is');
       expect(allowed).toMatch(/^[1-5]\d\d$/);
       expect(allowed).not.toBe('403');
       // Traversal buiten /foo/ → door Huddle geblokkeerd (403), niet doorgestuurd.
-      expect(curlStatusIn(E2E_NAME, 'https://example.org/foo/../secret', '--path-as-is')).toBe('403');
-      expect(curlStatusIn(E2E_NAME, 'https://example.org/foo/..%2f..%2fadmin', '--path-as-is')).toBe('403');
+      expect(curlStatusIn(E2E_NAME, `https://${PATH_TEST_DOMAIN}/foo/../secret`, '--path-as-is')).toBe('403');
+      expect(curlStatusIn(E2E_NAME, `https://${PATH_TEST_DOMAIN}/foo/..%2f..%2fadmin`, '--path-as-is')).toBe('403');
     });
 
     // HTTPS-interceptie expliciet vastgepind: de bovenstaande tests bewijzen dit
@@ -250,7 +259,7 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
       await allowOnlyFooPath();
       // Geen grep/|| true: bewaar de volledige verbose-output zodat een falende run
       // laat zien of het om curl/netwerk gaat of om een echte MITM-regressie.
-      const r = execIn(E2E_NAME, `curl -sv -o /dev/null --path-as-is https://example.org/foo/ 2>&1`);
+      const r = execIn(E2E_NAME, `curl -sv -o /dev/null --path-as-is https://${PATH_TEST_DOMAIN}/foo/ 2>&1`);
       const output = r.stdout + r.stderr;
       const issuerLines = output.split('\n').filter(l => /issuer:/i.test(l));
       expect(
@@ -273,7 +282,7 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
     //              gedecodeerde (rauwe-spatie) vorm wél geforward zou worden en
     //              http(s).request synchroon gooit.
     // Zo pinnen we de fix vast zonder afhankelijk te zijn van de exacte
-    // upstream-status van example.org (die mag 2xx/3xx/4xx zijn).
+    // upstream-status van PATH_TEST_DOMAIN (die mag 2xx/3xx/4xx zijn).
     const forwardedOk = (status: string) => {
       expect(status).toMatch(/^[1-5]\d\d$/); // een echte upstream-HTTP-status, geen '000'
       expect(status).not.toBe('403'); // niet door Huddle geblokkeerd
@@ -282,12 +291,12 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
     it('%-encoded pad (%20) wordt geforward en crasht de gateway niet', async () => {
       await allowOnlyFooPath();
       // MITM-pad (https): matcht /foo/* op de gedecodeerde vorm, bereikt upstream.
-      forwardedOk(curlStatusIn(E2E_NAME, 'https://example.org/foo/a%20b', '--path-as-is'));
+      forwardedOk(curlStatusIn(E2E_NAME, `https://${PATH_TEST_DOMAIN}/foo/a%20b`, '--path-as-is'));
       // Plain-HTTP-pad: zelfde invariant.
-      forwardedOk(curlStatusIn(E2E_NAME, 'http://example.org/foo/a%20b', '--path-as-is'));
+      forwardedOk(curlStatusIn(E2E_NAME, `http://${PATH_TEST_DOMAIN}/foo/a%20b`, '--path-as-is'));
       // De gateway leeft nog: een gewoon toegestaan subpad krijgt weer een
       // wélgevormde upstream-status (geen '000').
-      expect(curlStatusIn(E2E_NAME, 'https://example.org/foo/', '--path-as-is')).toMatch(/^[1-5]\d\d$/);
+      expect(curlStatusIn(E2E_NAME, `https://${PATH_TEST_DOMAIN}/foo/`, '--path-as-is')).toMatch(/^[1-5]\d\d$/);
     });
   });
 
@@ -308,6 +317,16 @@ describe.skipIf(!E2E_ENABLED)('live security boundary', () => {
     it('directe management-API-call zonder operator-token krijgt 401', () => {
       const code = curlStatusIn(E2E_NAME, 'http://huddle:3000/api/rules', `--noproxy '*'`);
       expect(code).toBe('401');
+    });
+
+    // Fastify decodeert het pad vóór het routeren: /%61pi/rules belandt op de
+    // /api/rules-handler. De auth-gate keek naar de rauwe URL en liet zo elk
+    // %-encoded "/api/"-prefix zonder token door.
+    it('%-encoded API-pad omzeilt de operator-auth niet (→ 401)', () => {
+      for (const path of ['/%61pi/rules', '/%61%70%69/authz/grants']) {
+        const code = curlStatusIn(E2E_NAME, `http://huddle:3000${path}`, `--noproxy '*' --path-as-is`);
+        expect(code, path).toBe('401');
+      }
     });
 
     it('sudo-audit ingest is wél bereikbaar (→ 200)', () => {

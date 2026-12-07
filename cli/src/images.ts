@@ -1,5 +1,6 @@
 import { activeExperiment, imageTag } from './config';
 import { localImageName } from './base-images';
+import { IDE_NAMES } from './ide';
 
 /**
  * Channel-aware image resolution: based on the active channel (stable or
@@ -40,10 +41,10 @@ export function resolveImages(): ResolvedImages {
     // overrides, e.g. to point at a self-built or team-registry image.
     baseImages: [
       { image: process.env.BASE_IMAGE ?? localImageName(undefined, tag), gatewayEnv: 'BASE_IMAGE' },
-      { image: process.env.BASE_IMAGE_RIDER ?? localImageName('rider', tag), gatewayEnv: 'BASE_IMAGE_RIDER' },
-      { image: process.env.BASE_IMAGE_INTELLIJ ?? localImageName('intellij', tag), gatewayEnv: 'BASE_IMAGE_INTELLIJ' },
-      { image: process.env.BASE_IMAGE_WEBSTORM ?? localImageName('webstorm', tag), gatewayEnv: 'BASE_IMAGE_WEBSTORM' },
-      { image: process.env.BASE_IMAGE_VSCODE ?? localImageName('vscode', tag), gatewayEnv: 'BASE_IMAGE_VSCODE' },
+      ...IDE_NAMES.map((ide) => {
+        const gatewayEnv = `BASE_IMAGE_${ide.toUpperCase()}`;
+        return { image: process.env[gatewayEnv] ?? localImageName(ide, tag), gatewayEnv };
+      }),
     ],
   };
 }

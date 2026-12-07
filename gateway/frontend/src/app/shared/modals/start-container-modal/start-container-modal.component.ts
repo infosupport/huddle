@@ -1,13 +1,15 @@
-import { Component, inject, effect, ChangeDetectionStrategy } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ModalService } from '../../../core/services/modal.service';
 import { ApiService } from '../../../core/services/api.service';
 import { StateService } from '../../../core/services/state.service';
-import { DockerImage } from '../../../core/models/container.model';
-import { EnvMapping, IndexedFolder } from '../../../core/services/api.service';
+import { DockerImage, IDE_OPTIONS, IdeName } from '../../../core/models/container.model';
+import { EnvMapping } from '../../../core/services/api.service';
 import { FmtBytesPipe } from '../../pipes/fmt-bytes.pipe';
 import { FolderSelectComponent } from '../../components/folder-select/folder-select.component';
 import { FolderPickerModalComponent } from '../folder-picker-modal/folder-picker-modal.component';
+import { ProjectRulesFile } from '../../../core/services/api.service';
+import { ProjectRuleChoices, ProjectRulesReviewComponent, countChoices, toDecisions } from '../../components/project-rules-review/project-rules-review.component';
 
 // Remembers the last-used multi-folder layout so the modal pre-fills it next time.
 const REMEMBER_KEY = 'huddle.start-modal.v1';
@@ -22,7 +24,7 @@ interface RememberedLayout {
   changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-start-container-modal',
   standalone: true,
-  imports: [FormsModule, FmtBytesPipe, FolderSelectComponent, FolderPickerModalComponent],
+  imports: [FormsModule, FmtBytesPipe, FolderSelectComponent, FolderPickerModalComponent, ProjectRulesReviewComponent],
   templateUrl: './start-container-modal.component.html',
   styles: [`
     .mount-row { display: flex; gap: .5rem; align-items: center; }
@@ -30,8 +32,6 @@ interface RememberedLayout {
     .mount-row .mount-arrow { flex: 0 0 auto; color: var(--text-muted); }
     .mount-row input { flex: 1; min-width: 0; }
     .mount-row .btn { flex: 0 0 auto; }
-    .mount-hint { font-size: 12px; color: var(--text-muted); margin: -.25rem 0 .5rem; }
-    .mount-add { display: flex; gap: .5rem; }
     .env-row { display: flex; align-items: center; gap: .5rem; font-size: 13px; margin: .15rem 0; }
     .env-row .env-name { flex: 0 1 auto; }
     .env-row .env-var { color: var(--text-muted); font-size: 12px; }
@@ -40,6 +40,9 @@ interface RememberedLayout {
       color: var(--accent); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
       padding: 0 .3rem;
     }
+
+    .mount-hint { font-size: 12px; color: var(--text-muted); margin: -.25rem 0 .5rem; }
+    .mount-add { display: flex; gap: .5rem; }
   `]
 })
 export class StartContainerModalComponent {
@@ -48,30 +51,45 @@ export class StartContainerModalComponent {
   private state = inject(StateService);
 
   images: DockerImage[] = [];
-  // Host folders indexed by `huddle indexfolder`; loaded once per open and passed
-  // to every folder input, so N mount rows do not each fetch the same list.
-  indexedFolders: IndexedFolder[] = [];
   baseImage = '';
+  // True until the default image of the current IDE is known, so the list says
+  // "Loading" instead of "No images available".
+  imagesLoading = false;
   selectedImage = '';
-  ide: 'rider' | 'intellij' | 'webstorm' | 'vscode' = 'intellij';
+  // Sentinel option value for a free-text image reference.
+  readonly CUSTOM_IMAGE = '__custom__';
+  customImage = '';
+  readonly ideOptions = IDE_OPTIONS;
+  // Preselected from the Default IDE setting once it loads, unless the user
+  // already picked one in the meantime.
+  ide: IdeName = 'intellij';
+  private ideTouched = false;
+  // Counts the openings of the dialog, so an answer meant for an earlier one is dropped.
+  private opening = 0;
   mode: 'single' | 'multi' = 'single';
   workspace = '';
   mounts: { hostPath: string; containerPath: string }[] = [];
   folderPickerOpen = false;
-  // Non-global env mappings offered as a choice (#108); the global ones are
-  // always injected and would only be noise here.
-  envMappings: EnvMapping[] = [];
-  selectedEnvMappingIds = new Set<number>();
-  rememberEnvMappings = false;
-  private envSelectionTouched = false;
-  private envLoadedKey = '';
-  private envRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   containerName = '';
   nameTouched = false;
   empty = false;
   error = '';
   status = '';
   loading = false;
+  // Non-global env mappings offered as a choice (#108); the global ones are
+  // injected by the gateway regardless.
+  envMappings: EnvMapping[] = [];
+  selectedEnvMappingIds = new Set<number>();
+  rememberEnvMappings = false;
+  private envSelectionTouched = false;
+  private envLoadedKey = '';
+  private envRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // The project's huddle.json rule changes (docs/project-file.md): shown when
+  // there is something to decide or a file Huddle could not read.
+  projectFiles: ProjectRulesFile[] = [];
+  projectChoices: ProjectRuleChoices = new Map();
+  private rulesKey = '';
+  private rulesTimer: ReturnType<typeof setTimeout> | null = null;
 
   get open() { return this.modalService.startOpen(); }
 
@@ -84,8 +102,11 @@ export class StartContainerModalComponent {
   }
 
   onOpen(): void {
+    this.opening++;
+    this.clearImages();
     this.selectedImage = '';
     this.ide = 'intellij';
+    this.ideTouched = false;
     this.mode = 'single';
     this.workspace = '';
     this.mounts = [];
@@ -100,29 +121,67 @@ export class StartContainerModalComponent {
     this.rememberEnvMappings = false;
     this.envSelectionTouched = false;
     this.envLoadedKey = '';
+    this.projectFiles = [];
+    this.projectChoices = new Map();
+    this.rulesKey = '';
     this.restoreRemembered();
-    this.loadImagesForIde();
     this.loadEnvMappings();
-    this.api.getIndexedFolders().subscribe({
-      next: r => { this.indexedFolders = r.folders; },
-      // No index is a normal state (nobody ran `huddle indexfolder` yet), and the
-      // inputs still take free text — so a failure here must not block the modal.
-      error: () => { this.indexedFolders = []; },
+    this.applyDefaultIde();
+  }
+
+  // The image list depends on the IDE, so it loads once the default is known.
+  // Without the setting (older gateway, failed request) IntelliJ stays.
+  // An answer that arrives after the dialog was closed and opened again is
+  // dropped: that opening asked for the setting itself.
+  private applyDefaultIde(): void {
+    const opening = this.opening;
+    this.api.getSettings().subscribe({
+      next: (s) => {
+        if (opening !== this.opening || this.ideTouched) return; // the user picked one; onIdeChange loaded its images
+        if (s.defaultIde) this.ide = s.defaultIde;
+        this.loadImagesForIde();
+      },
+      error: () => { if (opening === this.opening && !this.ideTouched) this.loadImagesForIde(); },
     });
   }
 
   // The IDE choice drives both the default base image and the snapshot filter.
   // Both endpoints are now IDE-specific; this method fetches them again.
   onIdeChange(): void {
+    this.ideTouched = true;
     this.selectedImage = '';
     this.loadImagesForIde();
   }
 
+  // The images of the previous opening or IDE are not offered while the new
+  // ones load: they may belong to another IDE than the one shown.
+  private clearImages(): void {
+    this.images = [];
+    this.baseImage = '';
+    this.imagesLoading = true;
+  }
+
+  // A response for an IDE the user has since switched away from, or for an
+  // earlier opening of the dialog, is dropped, so a slow earlier request cannot
+  // overwrite the images of the current IDE.
   private loadImagesForIde(): void {
-    this.api.getImages(this.ide).subscribe({ next: imgs => { this.images = imgs; }, error: () => {} });
-    this.api.getBaseImage(this.ide).subscribe({
-      next: b => { this.baseImage = b.imageName; if (!this.selectedImage) this.selectedImage = b.imageName; },
-      error: () => { this.baseImage = ''; }
+    const ide = this.ide;
+    const opening = this.opening;
+    const current = () => ide === this.ide && opening === this.opening;
+    this.clearImages();
+    this.api.getImages(ide).subscribe({ next: imgs => { if (current()) this.images = imgs; }, error: () => {} });
+    this.api.getBaseImage(ide).subscribe({
+      next: b => {
+        if (!current()) return;
+        this.baseImage = b.imageName;
+        this.imagesLoading = false;
+        if (!this.selectedImage) this.selectedImage = b.imageName;
+      },
+      error: () => {
+        if (!current()) return;
+        this.baseImage = '';
+        this.imagesLoading = false;
+      }
     });
   }
 
@@ -135,7 +194,6 @@ export class StartContainerModalComponent {
       this.mounts = [];
     }
     this.updateAutoName();
-    this.scheduleEnvRefresh();
   }
 
   addMount(): void {
@@ -145,7 +203,7 @@ export class StartContainerModalComponent {
   // Picking the folders of a multi-folder container one dialog at a time is a
   // lot of clicking for what is one decision. Browse once, Ctrl-click the
   // folders, and every one of them lands as its own row. Purely additive: rows
-  // already filled in (including hand-typed paths that are not indexed) stay,
+  // already filled in (including hand-typed paths) stay,
   // and a folder that is already mounted is not added twice.
   onFoldersPicked(paths: string[]): void {
     this.folderPickerOpen = false;
@@ -172,7 +230,6 @@ export class StartContainerModalComponent {
   onWorkspaceInput(value: string): void {
     this.workspace = value;
     this.updateAutoName();
-    this.scheduleEnvRefresh();
   }
 
   // Picking several folders while the dialog is in single-folder mode is not a
@@ -210,7 +267,9 @@ export class StartContainerModalComponent {
     this.scheduleEnvRefresh();
   }
 
+  // Called on every folder change: the project rules depend on the folders and the name.
   private updateAutoName(): void {
+    this.scheduleRulesCheck();
     if (this.nameTouched) return;
     if (this.empty) {
       this.containerName = 'devcontainer-empty';
@@ -235,11 +294,14 @@ export class StartContainerModalComponent {
       }
     }
     this.updateAutoName();
-    this.scheduleEnvRefresh();
+  }
+
+  private imageToStart(): string {
+    return this.selectedImage === this.CUSTOM_IMAGE ? this.customImage.trim() : this.selectedImage;
   }
 
   private validate(): string | null {
-    if (!this.selectedImage || !this.containerName) return 'All fields are required';
+    if (!this.imageToStart() || !this.containerName) return 'All fields are required';
     if (this.empty) return null;
     if (this.mode === 'multi') {
       if (this.mounts.length === 0) return 'Add at least one folder';
@@ -263,10 +325,12 @@ export class StartContainerModalComponent {
     if (err) { this.error = err; return; }
     this.error = '';
     this.loading = true;
-    this.status = 'Starting container…';
+    this.status = this.selectedImage === this.CUSTOM_IMAGE
+      ? 'Preparing custom image (first time takes a few minutes)…'
+      : 'Starting container…';
     const isMulti = this.mode === 'multi' && !this.empty;
     this.api.startContainer({
-      image: this.selectedImage,
+      image: this.imageToStart(),
       ide: this.ide,
       workspace: this.mode === 'single' ? this.workspace : '',
       mounts: isMulti
@@ -276,11 +340,81 @@ export class StartContainerModalComponent {
       empty: this.empty,
       envMappingIds: [...this.selectedEnvMappingIds],
       rememberEnvMappings: this.rememberEnvMappings && !!this.envRememberKey(),
+      projectRules: toDecisions(this.projectFiles, this.projectChoices),
     }).subscribe({
       next: () => { this.remember(); this.loading = false; this.modalService.closeStart(); this.state.loadAll(); },
-      error: (err) => { this.error = err.message; this.status = ''; this.loading = false; },
+      error: (err) => {
+        this.error = err.message; this.status = ''; this.loading = false;
+        // huddle.json changed after it was shown, or the agent can't read it now: show what it is now
+        // (an unreadable file is left out, so the next Start goes ahead without it).
+        if (err.code === 'file_changed' || err.code === 'unavailable') { this.rulesKey = ''; this.scheduleRulesCheck(); }
+      },
     });
   }
+
+  startLabel(): string {
+    if (!this.projectFiles.some((f) => f.pending.length)) return 'Start';
+    const n = countChoices(this.projectFiles, this.projectChoices);
+    return `Start (${n.apply} apply · ${n.decline} decline · ${n.later} later)`;
+  }
+
+  private projectFolders(): string[] {
+    if (this.empty) return [];
+    if (this.mode === 'multi') return this.mounts.map((m) => m.hostPath.trim()).filter(Boolean);
+    return this.workspace.trim() ? [this.workspace.trim()] : [];
+  }
+
+  // Typed character by character, like the env mappings: check on a pause, and
+  // drop an answer for folders or a name that have changed since.
+  scheduleRulesCheck(): void {
+    if (this.rulesTimer !== null) clearTimeout(this.rulesTimer);
+    this.rulesTimer = setTimeout(() => {
+      this.rulesTimer = null;
+      const folders = this.projectFolders();
+      const key = [this.containerName, ...folders].join('\n');
+      if (key === this.rulesKey) return;
+      this.rulesKey = key;
+      this.projectFiles = [];
+      this.projectChoices = new Map();
+      if (!folders.length || !this.containerName) return;
+      this.api.checkProjectRules(this.containerName, folders).subscribe({
+        next: ({ files }) => {
+          if (key !== this.rulesKey) return;
+          this.projectFiles = files.filter((f) => f.status === 'unavailable' || f.status === 'invalid' || f.pending.length);
+        },
+        // A bad folder name while typing, or an older gateway: nothing to show, never blocks a start.
+        error: () => {},
+      });
+    }, 400);
+  }
+
+  private remember(): void {
+    if (this.empty) return;
+    const layout: RememberedLayout = {
+      mode: this.mode,
+      workspace: this.workspace,
+      mounts: this.mounts.map(m => ({ hostPath: m.hostPath.trim(), containerPath: m.containerPath.trim() })),
+    };
+    try { localStorage.setItem(REMEMBER_KEY, JSON.stringify(layout)); } catch { /* storage unavailable */ }
+  }
+
+  private restoreRemembered(): void {
+    let layout: RememberedLayout | null = null;
+    try {
+      const raw = localStorage.getItem(REMEMBER_KEY);
+      if (raw) layout = JSON.parse(raw) as RememberedLayout;
+    } catch { layout = null; }
+    if (!layout) return;
+    if (layout.mode === 'multi' && layout.mounts?.length) {
+      this.mode = 'multi';
+      this.mounts = layout.mounts.map(m => ({ hostPath: m.hostPath ?? '', containerPath: m.containerPath ?? '' }));
+    } else if (layout.workspace) {
+      this.workspace = layout.workspace;
+    }
+    this.updateAutoName();
+  }
+
+  close(): void { this.modalService.closeStart(); }
 
   // ── Environment variable mappings (#108) ────────────────────────────────────
 
@@ -342,31 +476,4 @@ export class StartContainerModalComponent {
     });
   }
 
-  private remember(): void {
-    if (this.empty) return;
-    const layout: RememberedLayout = {
-      mode: this.mode,
-      workspace: this.workspace,
-      mounts: this.mounts.map(m => ({ hostPath: m.hostPath.trim(), containerPath: m.containerPath.trim() })),
-    };
-    try { localStorage.setItem(REMEMBER_KEY, JSON.stringify(layout)); } catch { /* storage unavailable */ }
-  }
-
-  private restoreRemembered(): void {
-    let layout: RememberedLayout | null = null;
-    try {
-      const raw = localStorage.getItem(REMEMBER_KEY);
-      if (raw) layout = JSON.parse(raw) as RememberedLayout;
-    } catch { layout = null; }
-    if (!layout) return;
-    if (layout.mode === 'multi' && layout.mounts?.length) {
-      this.mode = 'multi';
-      this.mounts = layout.mounts.map(m => ({ hostPath: m.hostPath ?? '', containerPath: m.containerPath ?? '' }));
-    } else if (layout.workspace) {
-      this.workspace = layout.workspace;
-    }
-    this.updateAutoName();
-  }
-
-  close(): void { this.modalService.closeStart(); }
 }

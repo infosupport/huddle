@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { CONFIG_DIR } from './config';
 import { bold, dim, green, yellow } from './utils';
+import { IDE_NAMES, type IdeName } from './ide';
 
 /**
  * Devcontainer base images are built on the user's machine instead of pulled
@@ -15,13 +16,10 @@ import { bold, dim, green, yellow } from './utils';
  * uses `localhost/` for local images.
  */
 
-export const IDES = ['vscode', 'intellij', 'rider', 'webstorm'] as const;
-export type Ide = (typeof IDES)[number];
-
 export const BASE_NAME = 'base-devimage';
 
 /** Local image for the shared base or one IDE, for a channel tag (`latest` or `experiment-<nr>`). */
-export function localImageName(ide: Ide | undefined, tag: string): string {
+export function localImageName(ide: IdeName | undefined, tag: string): string {
   return `localhost/huddle/${ide ? `${BASE_NAME}-${ide}` : BASE_NAME}:${tag}`;
 }
 
@@ -33,7 +31,7 @@ const STATUS_PATH = path.join(STAGED_DIR, 'build-status.json');
 export interface BuildStep {
   /** Folder name, e.g. `base-devimage-vscode`. */
   name: string;
-  ide?: Ide;
+  ide?: IdeName;
   image: string;
   buildArgs: Record<string, string>;
 }
@@ -43,7 +41,7 @@ export interface BuildStep {
  * it is unit-tested. With `refresh` every image is rebuilt; otherwise images that
  * already exist are skipped, except that a rebuilt base forces its IDE images.
  */
-export function buildPlan(tag: string, ides: readonly Ide[], exists: (image: string) => boolean, refresh: boolean): BuildStep[] {
+export function buildPlan(tag: string, ides: readonly IdeName[], exists: (image: string) => boolean, refresh: boolean): BuildStep[] {
   const base = localImageName(undefined, tag);
   const steps: BuildStep[] = [];
   const baseNeeded = refresh || !exists(base);
@@ -105,7 +103,7 @@ export function readStatus(): BuildStatus | undefined {
 export interface BuildOptions {
   rt: string;
   tag: string;
-  ides?: readonly Ide[];
+  ides?: readonly IdeName[];
   refresh?: boolean;
 }
 
@@ -116,7 +114,7 @@ export interface BuildOptions {
  */
 export function buildImages(opts: BuildOptions): boolean {
   stageDockerfiles();
-  const ides = opts.ides ?? IDES;
+  const ides = opts.ides ?? IDE_NAMES;
   const plan = buildPlan(opts.tag, ides, (img) => imageExists(opts.rt, img), !!opts.refresh);
   if (plan.length === 0) {
     console.log(green('[OK] All devcontainer base images are present.') + dim(' Use --refresh to rebuild with the latest tools.'));
@@ -172,7 +170,7 @@ export function printStatus(rt: string, tag: string): void {
     const detail = status.state === 'building' && status.image ? ` (${status.image})` : status.error ? ` (${status.error})` : '';
     console.log(`Last build:  ${status.state}${detail}, ${status.updatedAt}`);
   }
-  for (const ide of [undefined, ...IDES]) {
+  for (const ide of [undefined, ...IDE_NAMES]) {
     const image = localImageName(ide, tag);
     console.log(`  ${imageExists(rt, image) ? green('present') : yellow('missing')}  ${image}`);
   }
@@ -189,7 +187,7 @@ const STALE_MS = 60 * 60 * 1000;
  * building. Only for our own local images; a snapshot or custom image is left
  * to the gateway.
  */
-export async function ensureImageForStart(rt: string, ide: Ide, imageName: string): Promise<void> {
+export async function ensureImageForStart(rt: string, ide: IdeName, imageName: string): Promise<void> {
   const m = /^localhost\/huddle\/base-devimage-[a-z]+:(.+)$/.exec(imageName);
   if (!m || imageExists(rt, imageName)) return;
   const tag = m[1];

@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # Self-hosted runners with Docker and Firebrick for .github/workflows/firebrick.yml.
+  labels:
+    - firebrick

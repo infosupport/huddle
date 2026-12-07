@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/infosupport/huddle/main/schemas/huddle.schema.json",
+  "title": "Huddle project file (huddle.json)",
+  "description": "Shared Huddle settings for a project, kept in its git root. Huddle shows every change to the user before it applies it. See docs/project-file.md.",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "firewall": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "description": "All of the container's rules: any other rule of the container is offered for removal. Leave it out to say nothing about the firewall. [] means no rules.",
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "action"],
+            "properties": {
+              "host": {
+                "description": "An exact host or a *.domain wildcard; no scheme, port or path.",
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+              },
+              "action": { "enum": ["allow", "deny"] },
+              "paths": {
+                "description": "Only these paths are allowed; other paths on the host are held as requests. Only with allow.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": { "type": "string", "pattern": "^/\\S{0,511}$" }
+              },
+              "tlsInspection": { "description": "false: TLS inspection off for this host (not with paths).", "type": "boolean" },
+              "reason": { "description": "Why the project needs this; shown when the user reviews the change.", "type": "string", "maxLength": 200 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

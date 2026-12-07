@@ -139,12 +139,21 @@ const authPublicApi: ReadonlySet<string> = new Set(['/api/auth/login', '/api/aut
 
 // Fastify onRequest hook installed by createApiServer (api.ts). Exported so the
 // dependency smoke test exercises this exact hook rather than a copy.
+//
+// Decide on the route Fastify matched, not on the raw URL. The router decodes
+// the path before it picks a handler, so `/%61pi/rules` runs the /api/rules
+// handler while the raw string does not start with "/api/" — gating on req.url
+// let any percent-encoded prefix skip auth. The matched route pattern is what
+// will run, however the path was spelled. A request that matches no route
+// (routeOptions.url undefined) falls back to the raw path; it only reaches the
+// not-found handler, which serves the SPA's index.html.
 export async function operatorAuthHook(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const url = req.url ?? '';
-  const pathOnly = url.split('?')[0];
-  if (!pathOnly.startsWith('/api/')) return;      // static SPA assets are free
-  if (authPublicApi.has(pathOnly)) return;         // login/logout/status free
-  if (devcontainerPublicApi.some(w => w.method === req.method && w.path === pathOnly)) return;
+  const rawPath = (req.url ?? '').split('?')[0];
+  const route = req.routeOptions.url;
+  const gatePath = route ?? rawPath;
+  if (!gatePath.startsWith('/api/') && !rawPath.startsWith('/api/')) return; // static SPA assets are free
+  if (authPublicApi.has(gatePath)) return;         // login/logout/status free
+  if (devcontainerPublicApi.some(w => w.method === req.method && w.path === gatePath)) return;
   if (!isAuthenticated(req.headers)) {
     reply.code(401).send({ error: 'unauthorized', reason: 'operator authentication required' });
   }

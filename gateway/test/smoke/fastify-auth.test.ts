@@ -22,6 +22,7 @@ beforeAll(async () => {
   app.addHook('onRequest', operatorAuthHook);
   app.get('/api/ping', async () => ({ pong: true }));
   app.get('/api/auth/status', async () => ({ ok: true })); // on the public allowlist
+  app.get('/ui/app.js', async () => 'static'); // outside /api/: no token needed
   await app.ready();
 });
 
@@ -59,6 +60,31 @@ describe('smoke: fastify authenticated API route', () => {
 
   it('lets an allowlisted route through without a token (200)', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/auth/status' });
+    expect(res.statusCode).toBe(200);
+  });
+
+  // The router decodes the path before it picks a handler, so a percent-encoded
+  // "/api/" prefix still lands on the API route. The gate must decide on that
+  // same route, not on the raw URL (auth bypass via /%61pi/...).
+  it.each(['/%61pi/ping', '/%61%70%69/ping', '/a%70i/ping', '/ap%69/ping', '/api/p%69ng'])(
+    'rejects an encoded API path without a token: %s (401)',
+    async (url) => {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(401);
+    },
+  );
+
+  it('serves an encoded API path with the operator token (200)', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/%61pi/ping',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('leaves non-API routes free (200)', async () => {
+    const res = await app.inject({ method: 'GET', url: '/ui/app.js' });
     expect(res.statusCode).toBe(200);
   });
 });

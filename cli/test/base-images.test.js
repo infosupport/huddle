@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const b = require('../dist/base-images.js');
+const { IDE_NAMES } = require('../dist/ide.js');
 
 const IDES = ['vscode', 'intellij'];
 
@@ -35,7 +36,7 @@ test('a rebuilt base forces its IDE images; refresh rebuilds everything', () => 
 });
 
 test('the package ships every Dockerfile, and IDE images build on the local base', () => {
-  for (const name of ['base-devimage', ...b.IDES.map((i) => `base-devimage-${i}`)]) {
+  for (const name of ['base-devimage', ...IDE_NAMES.map((i) => `base-devimage-${i}`)]) {
     const file = path.join(__dirname, '..', 'images', name, 'Dockerfile');
     assert.ok(fs.existsSync(file), file);
     const text = fs.readFileSync(file, 'utf8');

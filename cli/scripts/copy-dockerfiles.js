@@ -6,7 +6,7 @@ const path = require('path');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const outDir = path.resolve(__dirname, '..', 'images');
-const names = ['base-devimage', 'base-devimage-vscode', 'base-devimage-intellij', 'base-devimage-rider', 'base-devimage-webstorm'];
+const names = ['base-devimage', 'base-devimage-vscode', 'base-devimage-intellij', 'base-devimage-rider', 'base-devimage-webstorm', 'base-devimage-cli'];
 
 fs.rmSync(outDir, { recursive: true, force: true });
 for (const name of names) {

@@ -1,7 +1,7 @@
 import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { AsyncPipe, NgClass } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { ThemeService } from '../../core/services/theme.service';
-import { ModalService } from '../../core/services/modal.service';
 import { NotificationService } from '../../core/services/notification.service';
 import { AuthService } from '../../core/services/auth.service';
 
@@ -9,13 +9,12 @@ import { AuthService } from '../../core/services/auth.service';
   changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-topbar',
   standalone: true,
-  imports: [AsyncPipe, NgClass],
+  imports: [AsyncPipe, NgClass, RouterLink],
   templateUrl: './topbar.component.html',
   styles: []
 })
 export class TopbarComponent {
   themeService = inject(ThemeService);
-  modalService = inject(ModalService);
   notificationService = inject(NotificationService);
   private auth = inject(AuthService);
 

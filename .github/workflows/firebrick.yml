@@ -1,0 +1,222 @@
+name: Firebrick
+
+# Firebrick sandboxes behind the Huddle firewall (docs/host-pipe.md, "fbk egress").
+#
+# - host-agent: the parts of the host agent Firebrick needs (tool.run's cwd,
+#   fbk.spec) and the fbk binary itself, on Linux, macOS and Windows runners.
+# - e2e (linux): Huddle + a real fbk microVM on a GitHub runner with KVM, checked
+#   by scripts/e2e-firebrick.mjs.
+# - e2e (self-hosted): the same script on Windows and macOS. GitHub's own Windows
+#   and macOS runners have neither nested virtualization (no microVM) nor Linux
+#   containers (no Huddle gateway); Firebrick's own CI runs microVMs on Linux only
+#   for the same reason. So these run on self-hosted runners with Docker and
+#   Firebrick installed, labelled `firebrick` plus `windows` or `macos`, and only
+#   when the repository variable FBK_E2E_SELF_HOSTED names the OS
+#   (e.g. "windows,macos"). The job runs `huddle init`, which replaces any Huddle
+#   on that machine: use a dedicated machine or VM, not a developer laptop.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FBK_VERSION: v0.16.0
+
+jobs:
+  host-agent:
+    name: host agent (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: x86_64-unknown-linux-gnu.tar.gz
+            sha256: e45af91fc6d646f92e2de981b6ddcf977685259d719b600bd3819f3d001e9a52
+          - os: macos-latest
+            asset: aarch64-apple-darwin.tar.gz
+            sha256: bd90ac7818127e6ac86c8d056bcbf010af5a5af2a507f69f4c8cf2d18455885c
+          - os: windows-latest
+            asset: x86_64-pc-windows-msvc.zip
+            sha256: 7abb0ed1d841a30a3e25fed76529d709dee0cec8cf1163a1c14a467a7b1f7462
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+
+      - name: Install and build the CLI
+        shell: bash
+        run: npm ci --ignore-scripts --prefix cli && npm run build --prefix cli
+
+      - name: Host agent tests (tool.run cwd, fbk.spec)
+        shell: bash
+        working-directory: cli
+        run: npx vitest run test/tools-cwd.test.ts test/fbk-spec.test.ts
+
+      - name: Install fbk (checksum pinned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="firebrick-${FBK_VERSION}-${{ matrix.asset }}"
+          curl -fsSL -o "$f" "https://github.com/wmeints/firebrick/releases/download/${FBK_VERSION}/$f"
+          if command -v sha256sum >/dev/null; then echo "${{ matrix.sha256 }}  $f" | sha256sum -c -
+          else echo "${{ matrix.sha256 }}  $f" | shasum -a 256 -c -; fi
+          mkdir -p fbk-bin
+          case "$f" in
+            *.zip) unzip -q -j "$f" -d fbk-bin ;;
+            *) tar -xzf "$f" --strip-components=1 -C fbk-bin ;;
+          esac
+          ls -l fbk-bin
+          dir="$PWD/fbk-bin"
+          if command -v cygpath >/dev/null; then dir=$(cygpath -w "$dir"); fi
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: The host agent finds and runs this platform's fbk
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const { resolveTool, toolRun } = require("./cli/dist/pipe/tools.js");
+            const r = resolveTool("fbk");
+            if (!("path" in r)) { console.error(r.error); process.exit(1); }
+            console.log("fbk at", r.path);
+            toolRun({ tool: "fbk", args: ["--version"], cwd: process.cwd() }).then((x) => {
+              console.log(x.stdout.trim());
+              if (x.code !== 0 || !/fbk /.test(x.stdout)) process.exit(1);
+            }, (e) => { console.error(e); process.exit(1); });
+          '
+
+  e2e-linux:
+    name: e2e (linux, microVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      # Same as Firebrick's own integration tests: the runner has KVM, the user may not open it yet.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install fbk (checksum pinned)
+        run: |
+          set -euo pipefail
+          f="firebrick-${FBK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$f" "https://github.com/wmeints/firebrick/releases/download/${FBK_VERSION}/$f"
+          echo "e45af91fc6d646f92e2de981b6ddcf977685259d719b600bd3819f3d001e9a52  $f" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$f" --strip-components=1 -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build the CLI and the Huddle image
+        run: |
+          npm ci --ignore-scripts --prefix cli && npm run build --prefix cli
+          docker build -t huddle:fbk ./gateway
+
+      - name: Start Huddle (gateway + host agent)
+        run: |
+          HUDDLE_OPERATOR_TOKEN=$(openssl rand -hex 24)
+          echo "::add-mask::$HUDDLE_OPERATOR_TOKEN"
+          echo "HUDDLE_OPERATOR_TOKEN=$HUDDLE_OPERATOR_TOKEN" >> "$GITHUB_ENV"
+          HUDDLE_OPERATOR_TOKEN=$HUDDLE_OPERATOR_TOKEN HUDDLE_IMAGE=huddle:fbk HUDDLE_NO_PULL=1 HUDDLE_NO_BUILD=1 \
+            HUDDLE_RUNTIME=docker node cli/dist/index.js init
+          for _ in $(seq 1 30); do
+            curl -sf -H "Authorization: Bearer $HUDDLE_OPERATOR_TOKEN" http://localhost:3000/api/host-pipe | grep -q '"online":true' && break
+            sleep 2
+          done
+          curl -sf -H "Authorization: Bearer $HUDDLE_OPERATOR_TOKEN" http://localhost:3000/api/environments
+
+      - name: Firebrick behind the Huddle firewall
+        run: node scripts/e2e-firebrick.mjs
+
+      - name: Logs
+        if: failure()
+        run: |
+          docker logs huddle 2>&1 | tail -200 || true
+          tail -100 "$HOME"/.local/state/firebrick/fbkd.log.* 2>/dev/null || true
+          node cli/dist/index.js pipe status || true
+
+  self-hosted-matrix:
+    name: self-hosted runners wanted
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        env:
+          WANTED: ${{ vars.FBK_E2E_SELF_HOSTED }}
+        run: |
+          os=$(node -e 'const w=(process.env.WANTED||"").toLowerCase(); console.log(JSON.stringify(["windows","macos"].filter((o)=>w.includes(o))))')
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+          echo "self-hosted e2e on: $os"
+
+  e2e-self-hosted:
+    name: e2e (${{ matrix.os }}, self-hosted)
+    needs: self-hosted-matrix
+    if: needs.self-hosted-matrix.outputs.os != '[]'
+    runs-on: [self-hosted, firebrick, "${{ matrix.os }}"]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.self-hosted-matrix.outputs.os) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      # The runner brings Docker (Linux containers) and fbk on its PATH.
+      - name: Build the CLI and the Huddle image
+        shell: bash
+        run: |
+          fbk --version
+          docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
+          npm ci --ignore-scripts --prefix cli && npm run build --prefix cli
+          docker build -t huddle:fbk ./gateway
+
+      - name: Start Huddle (gateway + host agent)
+        shell: bash
+        run: |
+          HUDDLE_OPERATOR_TOKEN=$(node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))')
+          echo "::add-mask::$HUDDLE_OPERATOR_TOKEN"
+          echo "HUDDLE_OPERATOR_TOKEN=$HUDDLE_OPERATOR_TOKEN" >> "$GITHUB_ENV"
+          HUDDLE_OPERATOR_TOKEN=$HUDDLE_OPERATOR_TOKEN HUDDLE_IMAGE=huddle:fbk HUDDLE_NO_PULL=1 HUDDLE_NO_BUILD=1 \
+            HUDDLE_RUNTIME=docker node cli/dist/index.js init
+          for _ in $(seq 1 30); do
+            curl -sf -H "Authorization: Bearer $HUDDLE_OPERATOR_TOKEN" http://localhost:3000/api/host-pipe | grep -q '"online":true' && break
+            sleep 2
+          done
+
+      - name: Firebrick behind the Huddle firewall
+        shell: bash
+        run: node scripts/e2e-firebrick.mjs
+
+      - name: Logs
+        if: failure()
+        shell: bash
+        run: |
+          docker logs huddle 2>&1 | tail -200 || true
+          node cli/dist/index.js pipe status || true

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/infosupport/huddle/main/schemas/huddle.schema.json",
+  "version": 1,
+  "firewall": {
+    "rules": [
+      { "host": "registry.npmjs.org", "action": "allow", "reason": "npm install" },
+      { "host": "api.github.com", "action": "allow", "paths": ["/repos/infosupport/*"], "reason": "only our own repositories" },
+      { "host": "telemetry.example.com", "action": "deny", "reason": "no telemetry from dev boxes" }
+    ]
+  }
+}

@@ -694,6 +694,11 @@ a.kpi:hover { border-color: var(--accent); box-shadow: var(--shadow-pop); }
   width: min(90vw, 480px);
   box-shadow: var(--shadow-pop); border: 1px solid var(--border);
 }
+/* A dialog that can grow taller than the window: header and footer stay, the body scrolls. */
+.modal-box--scroll { display: flex; flex-direction: column; max-height: calc(100vh - 2rem); }
+.modal-box--scroll > .modal-header, .modal-box--scroll > .modal-footer, .modal-box--scroll > .modal-msg { flex: 0 0 auto; }
+.modal-msg { padding: .5rem 1.25rem 0; border-top: 1px solid var(--border); }
+.modal-box--scroll > .modal-body { overflow-y: auto; min-height: 0; }
 .modal-box--narrow { width: min(90vw, 360px); }
 .modal-box--wide   { width: min(90vw, 720px); }
 .modal-header {
@@ -831,4 +836,18 @@ h4 { font-size: 13px; font-weight: 600; color: var(--text-muted); margin: 14px 0
   background-repeat: no-repeat;
   background-position: center;
   background-size: contain;
+}
+
+/* ── Responsive: collapse the sidebar to an icon rail on a narrow (≈half-screen)
+   viewport — labels/branding hide, icons stay centered. Content gets the space. */
+@media (max-width: 1024px) {
+  :root { --sidebar-w: 60px; }
+  .sidebar__logo, .sidebar__igloo, .sidebar__pledge { display: none; }
+  .nav { padding-top: 10px; }
+  .nav__item { justify-content: center; gap: 0; padding: 10px 0; }
+  .nav__item span { display: none; }
+  .nav__item--sub, .nav__item--manage { padding-left: 0; font-size: 14px; }
+  .nav__section { display: none; }
+  .sidebar__footer { justify-content: center; padding: 12px 0; }
+  .sidebar__footer .meta { display: none; }
 }

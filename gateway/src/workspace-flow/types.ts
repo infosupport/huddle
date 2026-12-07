@@ -10,7 +10,7 @@
 // `extensionId` verwijst naar de `id` van een `HuddleExtension`
 // (gateway/src/extensions/types.ts — nog te bouwen in feature 03).
 
-import type { IdeName } from '../docker';
+import type { IdeName } from '../ide';
 
 /**
  * Een ticket uit een extern systeem (Freshdesk, Jira, …), opgehaald door een

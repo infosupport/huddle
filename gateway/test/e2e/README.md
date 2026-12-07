@@ -14,7 +14,9 @@ should. This is the automated version of `SECURITY.md` T1–T11.
 - The huddle stack is running: `./huddle.ps1` (option 4) → UI at `http://localhost:3000`.
 - A base image exists (e.g. `base-devimage-vscode`). If not, huddle builds it on
   the first spawn — the first run then takes longer.
-- Egress: the huddle host must be able to reach `example.com` for the "allow → 200" step.
+- Egress: the huddle host must be able to reach the test domains (`example.com`,
+  `example.net`, `example.org` by default). If your DNS blocks them, point the
+  suite at other domains with the `HUDDLE_E2E_*_DOMAIN` overrides below.
 
 ## Running
 
@@ -32,8 +34,25 @@ Optional overrides (env):
 | `HUDDLE_E2E_IMAGE` | `localhost/huddle/base-devimage-vscode:latest` | base image for the throwaway container |
 | `HUDDLE_E2E_IDE` | `vscode` | ide type for the spawn |
 | `HUDDLE_E2E_NAME` | `devcontainer-e2e-boundary` | name of the throwaway container |
+| `HUDDLE_E2E_DOMAIN` | `example.com` | firewall block → allow test; plain-HTTP `GET /` must return 200 |
+| `HUDDLE_E2E_SUDO_DOMAIN` | `example.net` | curl through sudo; plain-HTTP `GET /` must return 200 |
+| `HUDDLE_E2E_PATH_DOMAIN` | `example.org` | path allowlist, TLS interception and `%`-encoding tests; must serve HTTPS (any status for `/foo/`) |
 
-The suite cleans up the container + test rules afterwards (`afterAll`).
+The three domains must differ from each other (the tests run concurrently and each
+sets rules for its own domain) and must not be under `github.com` (used by the
+casing test). A domain that redirects plain HTTP to HTTPS (`google.com` → 301)
+fails the 200 checks; use the exact host that answers 200. For example, on a
+network whose DNS blocks `example.*`:
+
+```powershell
+$env:HUDDLE_E2E_DOMAIN      = "www.google.com"
+$env:HUDDLE_E2E_SUDO_DOMAIN = "www.bing.com"
+$env:HUDDLE_E2E_PATH_DOMAIN = "www.microsoft.com"
+```
+
+The suite cleans up the container, test rules and Docker action toggles afterwards
+(`afterAll`). The toggles are stored per container name and survive container
+removal, so without this the next run would start with them still switched on.
 
 ## What is tested
 

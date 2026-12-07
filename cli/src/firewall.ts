@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { get, post, del } from './api';
+import { get, post, del, ApiError } from './api';
 import { readConfig, updateConfig } from './config';
 import { bold, dim, green, red, cyan, promptKey, formatTime, printTable } from './utils';
 
@@ -11,6 +11,7 @@ interface Rule {
   expires_at: number | null;
   path_pattern: string | null;
   path_mode: number;
+  no_intercept?: number;
   request_count: number;
   last_seen: number;
   last_path?: string | null;
@@ -118,7 +119,17 @@ export async function runFirewallAdd(opts: FirewallAddOptions): Promise<void> {
   };
   if (path) body.path_pattern = path;
 
-  const rule = await post<Rule>('/api/rules', body);
+  let rule: Rule;
+  try {
+    rule = await post<Rule>('/api/rules', body);
+  } catch (err) {
+    // 409 = a rule for this domain/scope/path already exists; the gateway's
+    // message names it, so show that sentence without the HTTP prefix.
+    if (err instanceof ApiError && err.status === 409) {
+      throw new Error(err.message.replace(/^\S+ \S+ -> 409: /, ''));
+    }
+    throw err;
+  }
   const target = formatTarget(rule);
   const scope = rule.container_id ? `container: ${rule.container_id}` : 'global';
   const verb = status === 'deny' ? red('Denied') : green('Allowed');
