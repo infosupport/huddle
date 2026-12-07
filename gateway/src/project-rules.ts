@@ -97,8 +97,11 @@ function loadRows(container: string): RuleRow[] {
 }
 
 function loadDecisions(container: string): Decision[] {
-  const rows = db.prepare(`SELECT * FROM project_rule_decisions WHERE container_name = ?`).all(container) as any[];
-  return rows.map((r) => ({ ...r, entry: JSON.parse(r.entry), commit: r.commit_info ? JSON.parse(r.commit_info) : null }));
+  const rows = db.prepare(
+    `SELECT folder, item_key, fingerprint, kind, state, entry, commit_info, decided_at
+       FROM project_rule_decisions WHERE container_name = ?`,
+  ).all(container) as { folder: string; item_key: string; fingerprint: string; kind: Decision['kind']; state: Decision['state']; entry: string; commit_info: string | null; decided_at: number }[];
+  return rows.map(({ commit_info, entry, ...r }) => ({ ...r, entry: JSON.parse(entry), commit: commit_info ? JSON.parse(commit_info) : null }));
 }
 
 function diff(container: string, files: ReadFile[]): FileDiff[] {
@@ -235,9 +238,12 @@ export async function decideProjectRules(container: unknown, files: unknown, pip
 export function snapshotProjectRules(container: string): () => void {
   const rules = db.prepare(`SELECT * FROM rules WHERE container_id = ?`).all(container) as Record<string, unknown>[];
   const decisions = db.prepare(`SELECT * FROM project_rule_decisions WHERE container_name = ?`).all(container) as Record<string, unknown>[];
-  const put = (table: string, rows: Record<string, unknown>[]) => {
+  // The column names come from the rows SQLite just returned, never from a request;
+  // checked anyway, since they end up in the SQL text.
+  const put = (table: 'rules' | 'project_rule_decisions', rows: Record<string, unknown>[]) => {
     for (const r of rows) {
       const cols = Object.keys(r);
+      if (!cols.every((c) => /^[a-z_][a-z0-9_]*$/i.test(c))) throw new Error(`unexpected column name in ${table}`);
       db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => r[c]));
     }
   };

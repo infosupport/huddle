@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { chooseProjectRules, describeChange, type CheckedFile } from '../src/project-rules';
+import { chooseProjectRules, describeChange, plain, type CheckedFile } from '../src/project-rules';
 
 const change = (id: string, more: Record<string, unknown> = {}) => {
   const [kind, key, fp] = id.split(':');
@@ -17,6 +17,15 @@ describe('describeChange', () => {
     expect(describeChange(change('remove:c.com:allow', { notFromFile: true }))).toMatch(/− allow c\.com.*\[not from huddle\.json\]/);
     expect(describeChange(change('remove:d.com:allow'))).toMatch(/− allow d\.com \(removed from huddle\.json\)/);
     expect(describeChange(change('remove:e.com:deny', { label: 'declined-earlier' }))).toMatch(/you kept an earlier version of this rule/);
+  });
+
+  it('drops control characters from text the project wrote', () => {
+    const c = change('add:a.com:allow', { item: { key: 'a.com', host: 'a.com', path: null, action: 'allow', reason: 'npm\x1b[2J\x1b]0;title\x07 ok' },
+      commit: { sha: 'abcdef1234', author: 'Eve‮', time: 0, summary: 'fine\r\x1b[1Aspoofed' } });
+    const out = describeChange(c);
+    expect(out).not.toMatch(/\x1b\[2J|\x1b\]0;|\x07|\r|‮|\x1b\[1A/);
+    expect(out).toMatch(/npm\[2J\]0;title ok[\s\S]*Eve · abcdef1 · fine \[1Aspoofed/);
+    expect(plain('a\tb\nc\u0085d')).toBe('a b cd');
   });
 });
 

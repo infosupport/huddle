@@ -226,6 +226,8 @@ export function checkToolCwd(cwd: unknown, huddleHome: string = CONFIG_DIR): str
  * there is none. The file itself, never a link to somewhere else on the host.
  */
 export function readFolderFile(cwd: unknown, name: string, maxBytes: number, huddleHome: string = CONFIG_DIR): string | null {
+  // A file name of the caller's own (huddle.json, .firebrick.yml), never a path.
+  if (!name || name !== path.basename(name) || name === '.' || name === '..') throw new Error(`not a file name: ${name}`);
   const file = path.join(checkToolCwd(cwd, huddleHome), name);
   let st: fs.Stats;
   try {
@@ -234,8 +236,26 @@ export function readFolderFile(cwd: unknown, name: string, maxBytes: number, hud
     return null;
   }
   if (!st.isFile()) throw new PipeError('bad_request', `${name} is not a regular file`);
-  if (st.size > maxBytes) throw new PipeError('bad_request', `${name} is larger than ${maxBytes} bytes`);
-  return fs.readFileSync(file, 'utf8');
+  // Read from what was opened, not by name again: a file swapped for a link after the
+  // check is refused (O_NOFOLLOW where the platform has it, else the same file id).
+  let fd: number;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch {
+    throw new PipeError('bad_request', `${name} is not a regular file`);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.ino !== st.ino || opened.dev !== st.dev) throw new PipeError('bad_request', `${name} is not a regular file`);
+    if (opened.size > maxBytes) throw new PipeError('bad_request', `${name} is larger than ${maxBytes} bytes`);
+    const buf = Buffer.alloc(maxBytes + 1);
+    let n = 0;
+    for (let r; n < buf.length && (r = fs.readSync(fd, buf, n, buf.length - n, n)) > 0;) n += r;
+    if (n > maxBytes) throw new PipeError('bad_request', `${name} is larger than ${maxBytes} bytes`);
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export async function toolRun(args: Record<string, unknown>): Promise<ToolRunResult> {

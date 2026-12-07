@@ -37,10 +37,19 @@ export interface CheckedFile {
 export interface DecideFile { folder: string; hash: string; decisions: Record<string, Choice> }
 export type Mode = 'ask' | 'apply' | 'decline';
 
+/**
+ * Text from the project (a rule's reason, a commit's author and message, a folder)
+ * without control characters: escape sequences in it could rewrite what the
+ * terminal shows while the user decides on the rules. Tabs and line breaks become spaces.
+ */
+export const plain = (s: string | null | undefined): string =>
+  String(s ?? '').replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, '');
+
 const what = (c: Change) => {
   const i = c.item;
-  const s = i.pathOnly ? `only listed paths on ${i.key}` : `${i.action}${i.noIntercept ? ' (no TLS inspection)' : ''}`;
-  return c.kind === 'change' ? `${i.key}  ${c.current} → ${s}` : i.pathOnly ? s : `${s} ${i.key}`;
+  const key = plain(i.key);
+  const s = i.pathOnly ? `only listed paths on ${key}` : `${i.action}${i.noIntercept ? ' (no TLS inspection)' : ''}`;
+  return c.kind === 'change' ? `${key}  ${plain(c.current)} → ${s}` : i.pathOnly ? s : `${s} ${key}`;
 };
 
 /** One change as two or three lines: what, why, who, and what to watch out for. */
@@ -49,12 +58,12 @@ export function describeChange(c: Change): string {
   const label = c.label === 'waiting' ? `waiting since ${formatTime(c.since ?? 0)}` : c.label !== 'declined-earlier' ? 'new'
     : c.kind === 'remove' ? 'you kept an earlier version of this rule' : 'you declined an earlier version';
   const who = !c.commit ? '' : c.commit.sha === null ? 'not committed yet'
-    : `${c.commit.author} · ${c.commit.sha.slice(0, 7)} · ${c.commit.summary} · ${formatTime(c.commit.time)}`;
+    : `${plain(c.commit.author)} · ${plain(c.commit.sha).slice(0, 7)} · ${plain(c.commit.summary)} · ${formatTime(c.commit.time)}`;
   const removed = c.kind !== 'remove' ? '' : c.notFromFile ? ` ${cyan('[not from huddle.json]')}` : ' (removed from huddle.json)';
   return [
-    `  ${sign} ${bold(what(c))}${removed}${c.item.reason ? `  ${c.item.reason}` : ''}  ${dim(`[${label}]`)}`,
+    `  ${sign} ${bold(what(c))}${removed}${c.item.reason ? `  ${plain(c.item.reason)}` : ''}  ${dim(`[${label}]`)}`,
     who && `      ${dim(who)}`,
-    [c.risky && yellow(`⚠ ${c.risky}`), c.note, c.conflict && `conflicts with ${c.conflict}/huddle.json`, c.needs && `only together with the host's "only listed paths" change`].filter(Boolean).map((n) => `      ${n}`).join('\n'),
+    [c.risky && yellow(`⚠ ${plain(c.risky)}`), c.note && plain(c.note), c.conflict && `conflicts with ${plain(c.conflict)}/huddle.json`, c.needs && `only together with the host's "only listed paths" change`].filter(Boolean).map((n) => `      ${n}`).join('\n'),
   ].filter(Boolean).join('\n');
 }
 
@@ -79,7 +88,7 @@ export async function chooseProjectRules(
   const toReview = (f: CheckedFile) => (opts.mode === 'apply' ? [...f.pending, ...f.declined] : f.pending);
   for (const f of files.filter((x) => x.status === 'ok' && toReview(x).length)) {
     const changes = toReview(f);
-    console.log(`\n${bold('huddle.json')} ${dim(`(${f.folder})`)}: ${changes.length} rule change${changes.length === 1 ? '' : 's'}`);
+    console.log(`\n${bold('huddle.json')} ${dim(`(${plain(f.folder)})`)}:${changes.length} rule change${changes.length === 1 ? '' : 's'}`);
     for (const c of changes) console.log(describeChange(c));
     let all: Choice | 'one' | undefined = opts.mode === 'ask' ? undefined : opts.mode;
     if (!all && opts.interactive) {
@@ -95,10 +104,10 @@ export async function chooseProjectRules(
         const other = applied.get(c.item.key);
         // Another file wants this rule differently: "apply all" doesn't pick one, the user does.
         if (all !== 'one' && c.conflict) {
-          console.log(yellow(`  [!] ${c.item.key}: not applied, huddle.json in ${c.conflict} wants it differently; choose one with \`huddle project-rules\``));
+          console.log(yellow(`  [!] ${plain(c.item.key)}: not applied, huddle.json in ${plain(c.conflict)} wants it differently; choose one with \`huddle project-rules\``));
           choice = 'later';
         } else if (other !== undefined && other !== fp) {
-          console.log(yellow(`  [!] ${c.item.key}: not applied, you already applied the other file's version`));
+          console.log(yellow(`  [!] ${plain(c.item.key)}: not applied, you already applied the other file's version`));
           choice = 'later';
         } else {
           applied.set(c.item.key, fp);
@@ -128,8 +137,8 @@ export async function reviewProjectRules(container: string, folders: string[], m
     throw err;
   }
   for (const f of files) {
-    if (f.status === 'unavailable') console.log(yellow(`[!] Couldn't check huddle.json in ${f.folder}: ${f.error}`));
-    if (f.status === 'invalid') console.log(red(`[!] huddle.json in ${f.folder} has an error, its rules are not offered: ${f.error}`));
+    if (f.status === 'unavailable') console.log(yellow(`[!] Couldn't check huddle.json in ${plain(f.folder)}: ${plain(f.error)}`));
+    if (f.status === 'invalid') console.log(red(`[!] huddle.json in ${plain(f.folder)} has an error, its rules are not offered: ${plain(f.error)}`));
   }
   const interactive = !!process.stdin.isTTY;
   const pending = files.reduce((n, f) => n + (f.status === 'ok' ? f.pending.length : 0), 0);

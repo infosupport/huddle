@@ -1077,11 +1077,14 @@ export async function createApiServer(): Promise<FastifyInstance> {
         const undoProjectRules = projectRules?.length ? snapshotProjectRules(containerName) : undefined;
         if (projectRules?.length) await decideProjectRules(containerName, projectRules);
         let id: string;
+        let created = false;
         try {
-          id = await createAndStartContainer(params);
+          id = await createAndStartContainer(params, () => { created = true; });
         } catch (err) {
-          // Only when there is no container: one that was created but didn't start keeps its rules.
-          if (undoProjectRules && !(await containerNameTaken(containerName).catch(() => true))) undoProjectRules();
+          // Only when this start created no container: one that was created but didn't
+          // start keeps its rules. Not asked of Docker afterwards: an inspect that fails,
+          // or a container another start made under this name, would keep them too.
+          if (undoProjectRules && !created) undoProjectRules();
           throw err;
         }
         // "Remember for this workspace directory" — only after a successful

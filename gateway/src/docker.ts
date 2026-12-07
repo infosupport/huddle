@@ -1304,7 +1304,12 @@ export function ideSetup(ide: IdeName): { jetbrains: boolean; backend: string } 
   }
 }
 
-export async function createAndStartContainer(params: StartParams): Promise<string> {
+/**
+ * `onCreated` runs once Docker has created the container, before it starts: a
+ * caller that fails afterwards knows whether this call left a container behind
+ * without asking Docker again.
+ */
+export async function createAndStartContainer(params: StartParams, onCreated?: (id: string) => void): Promise<string> {
   const { imageName, workspaceDir, mounts: mountParams, containerName, containerWorkspace, presentableName } = params;
   const ideName = params.ideName ?? 'intellij';
   const empty = params.empty === true;
@@ -1489,6 +1494,7 @@ export async function createAndStartContainer(params: StartParams): Promise<stri
 
   const created = await dockerRequest('POST', `/containers/create?name=${encodeURIComponent(containerName)}`, createBody);
   const id: string = created.Id;
+  onCreated?.(id);
   await dockerRequest('POST', `/containers/${id}/start`, {});
 
   const containerPaths = folderMounts.map(m => m.Target);
