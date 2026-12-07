@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { get, post } from './api';
+import { gatewayHost, gatewayIsLocal, get, post } from './api';
 import { bold, green, cyan, dim, yellow } from './utils';
 import { findImageConfigs, writeAttachedContainerConfig } from './vscode';
 import { ensureImageForStart } from './base-images';
@@ -146,7 +146,14 @@ export async function runStart(opts: StartOptions): Promise<void> {
       workspaceRoot,
       mountTargets: resolvedMounts?.map((m) => m.containerPath),
     });
-    console.log(`Open a shell: ${cyan(shellCommand(rt ?? 'docker', result.containerName, workdir))}`);
+    // The container is in the gateway's engine: this machine's runtime only knows it
+    // when the gateway runs here.
+    if (gatewayIsLocal()) {
+      console.log(`Open a shell: ${cyan(shellCommand(rt ?? 'docker', result.containerName, workdir))}`);
+    } else {
+      console.log(`Open a shell on the machine that runs Huddle (${gatewayHost()}), with its docker or podman:`);
+      console.log(`  ${cyan(shellCommand('docker', result.containerName, workdir))}`);
+    }
     return;
   }
 

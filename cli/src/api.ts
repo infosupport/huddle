@@ -16,6 +16,26 @@ export function setBaseUrl(url: string): void {
   baseUrl = normalizeBaseUrl(url);
 }
 
+/** The gateway's host[:port], for messages. */
+export function gatewayHost(): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+/** Whether the gateway runs on this machine (a loopback address), so its containers are in the local engine. */
+export function gatewayIsLocal(url: string = baseUrl): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
 export async function apiCall<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['content-type'] = 'application/json';

@@ -14,9 +14,13 @@ describe('shellCommand', () => {
     expect(shellCommand('docker', 'dc', '/workspaces/my app')).toBe(`docker exec -it -u vscode -w "/workspaces/my app" dc ${SHELL}`);
   });
 
-  it('single-quotes a path with ! or %, which bash or cmd would read inside double quotes', () => {
+  it('single-quotes a path with !, which bash would read inside double quotes', () => {
     expect(shellCommand('docker', 'dc', '/workspaces/wow!')).toBe(`docker exec -it -u vscode -w '/workspaces/wow!' dc ${SHELL}`);
-    expect(shellCommand('docker', 'dc', '/workspaces/50%PATH%')).toBe(`docker exec -it -u vscode -w '/workspaces/50%PATH%' dc ${SHELL}`);
+  });
+
+  it('double-quotes a lone %, but leaves out -w for %NAME%, which cmd expands inside any quotes', () => {
+    expect(shellCommand('docker', 'dc', '/workspaces/50% off')).toBe(`docker exec -it -u vscode -w "/workspaces/50% off" dc ${SHELL}`);
+    expect(shellCommand('docker', 'dc', '/workspaces/50%PATH%')).toBe(`docker exec -it -u vscode dc ${SHELL}`);
   });
 
   // The gateway refuses these in a workspace path; a hand-labelled container may have them.

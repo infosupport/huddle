@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { cliWorkdir } from '../src/start';
 import { shellCommand } from '../src/shell-command';
+import { gatewayIsLocal } from '../src/api';
 
 // shellCommand itself is tested in gateway/test/shell-command.test.ts, which also
 // checks that this package's copy of it is identical to the gateway's.
@@ -8,6 +9,15 @@ describe('shellCommand (huddle start --ide cli)', () => {
   it('opens a shell as the dev user in the workspace, with the local runtime', () => {
     expect(shellCommand('podman', 'devcontainer-app', '/workspaces/app'))
       .toBe('podman exec -it -u vscode -w /workspaces/app devcontainer-app sh -c "command -v bash >/dev/null && exec bash || exec sh"');
+  });
+});
+
+describe('gatewayIsLocal (which runtime the shell command may name)', () => {
+  it.each(['http://localhost:3000', 'http://huddle.localhost', 'http://127.0.0.1:3000', 'http://127.1.2.3', 'http://[::1]:3000'])('is local: %s', (url) => {
+    expect(gatewayIsLocal(url)).toBe(true);
+  });
+  it.each(['http://devbox:3000', 'https://huddle.example.org', 'http://10.0.0.5:3000', 'http://localhost.evil.org', 'not a url'])('is remote: %s', (url) => {
+    expect(gatewayIsLocal(url)).toBe(false);
   });
 });
 

@@ -23,10 +23,13 @@ function shellArg(s: string): string | undefined {
   // The gateway refuses a workspace path with these (containerPathError), so only a
   // container labelled by hand gets here; it gets no -w rather than a wrong one.
   if (/["'`$\\]/.test(s)) return undefined;
+  // cmd expands %NAME% inside any quotes, and no escape for it reads the same in the
+  // other shells: such a path gets no -w either.
+  if (/%[^%]+%/.test(s)) return undefined;
   if (/^[\w./-]+$/.test(s)) return s;
   // Double quotes keep spaces together everywhere, but bash and zsh still read ! in
-  // them, and cmd reads %VAR%; single quotes are literal in all but cmd.
-  return /[!%]/.test(s) ? `'${s}'` : `"${s}"`;
+  // them; single quotes are literal in all but cmd.
+  return s.includes('!') ? `'${s}'` : `"${s}"`;
 }
 
 /** The shell command for a container's labels, or undefined when it is not a `cli` devcontainer. */
